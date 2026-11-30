@@ -55,6 +55,11 @@ TEST_CASE("NUMA public metric discovery and percentage collection", "[wrapper][n
   REQUIRE(astlGetMetricsOnTarget(&metrics) == ASTL_STATUS_SUCCESS);
   astl_metric_handle_t handle{};
   for (const auto& prop : props) {
+    const auto name = std::string{prop.name};
+    if (name != "Linux_numa_local_percent" && name != "Linux_numa_remote_percent") {
+      CHECK(prop.units == ASTL_UNITS_COUNTPERSEC);
+      CHECK(prop.value_type == ASTL_VALUE_FLOAT64);
+    }
     if (std::string{prop.name} == "Linux_numa_local_percent") {
       handle = prop.handle;
     }

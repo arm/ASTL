@@ -33,25 +33,27 @@ auto DiscoverNumaTargets(const AstlConfiguration& config) -> astl::compat::expec
 }
 auto RegisterNumaMetric(const NumaTarget& target, IMetricManager& manager, const std::string& name, NumaField field,
                         const std::string& node = {}) -> astl_status_code {
-  const bool        percent = field == NumaField::LOCAL_PERCENT || field == NumaField::REMOTE_PERCENT;
-  auto              builder = NumaOperationBuilder{field, node};
-  const std::string description =
-      percent ? "NUMA interval CPU locality percentage (0-100)" : "NUMA pages allocated during the sampling interval";
-  auto metric = std::make_unique<MetricConfig>(name, description, percent ? ASTL_UNITS_PERCENT : ASTL_UNITS_COUNT,
-      percent ? ASTL_VALUE_FLOAT64 : ASTL_VALUE_UINT64, ASTL_METRIC_IDENTIFIER_UNKNOWN, ASTL_METRIC_VALUE,
+  const bool        percent     = field == NumaField::LOCAL_PERCENT || field == NumaField::REMOTE_PERCENT;
+  const bool        rate        = !percent;
+  auto              builder     = NumaOperationBuilder{field, node, rate};
+  const std::string description = percent ? "NUMA interval CPU locality percentage (0-100)"
+                                  : rate  ? "NUMA page allocations per second"
+                                          : "NUMA pages allocated during the sampling interval";
+  auto metric = std::make_unique<MetricConfig>(name, description, percent ? ASTL_UNITS_PERCENT : rate ? ASTL_UNITS_COUNTPERSEC : ASTL_UNITS_COUNT,
+      (percent || rate) ? ASTL_VALUE_FLOAT64 : ASTL_VALUE_UINT64, ASTL_METRIC_IDENTIFIER_UNKNOWN, ASTL_METRIC_VALUE,
       CollectorType::NUMA, builder, percent ? AnyFormula{ScalingFormula{1, numa::kBasisPointsPerPercent}} : AnyFormula{IdentityFormula{}},
-      ASTL_VALUE_UINT64, std::vector<std::string>{"memory"}, "numa::" + name);
+      rate ? ASTL_VALUE_FLOAT64 : ASTL_VALUE_UINT64, std::vector<std::string>{"memory"}, "numa::" + name);
   auto status = manager.RegisterMetric(std::move(metric), {&target});
   if (status != ASTL_STATUS_SUCCESS) {
     return status;
   }
   // Values are already deltas/absolute percentages, never free-running counts.
-  const std::string counter_description =
-      percent ? "NUMA interval CPU locality percentage (raw basis points)" : description;
-  auto counter = std::make_unique<MetricConfig>(
+  const std::string counter_description = percent ? "NUMA interval CPU locality percentage (raw basis points)"
+                                                  : "NUMA pages allocated during the sampling interval";
+  auto              counter             = std::make_unique<MetricConfig>(
       MetricConfig::RawCounterInfo{name, "numa_counter::" + name, ASTL_COUNTER_TYPE_VALUE}, counter_description,
       ASTL_UNITS_COUNT, ASTL_VALUE_UINT64, ASTL_METRIC_IDENTIFIER_UNKNOWN, ASTL_METRIC_VALUE, CollectorType::NUMA,
-      builder);
+      NumaOperationBuilder{field, node});
   return manager.RegisterCounter(std::move(counter), {&target});
 }
 auto RegisterNumaMetrics(const AstlConfiguration& /*configuration*/, const BackendTargetMap& targets,

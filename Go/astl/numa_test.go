@@ -56,8 +56,12 @@ func TestNumaDiscoveryMetadata(t *testing.T) {
 	names := map[string]bool{}
 	for _, metric := range metrics {
 		names[metric.Name] = true
-		if metric.Name == "Linux_numa_local_percent" && (metric.Units != UnitsPercent || metric.ValueType != ValueFloat64) {
-			t.Fatalf("incorrect percentage metadata: %#v", metric)
+		if metric.Name == "Linux_numa_local_percent" || metric.Name == "Linux_numa_remote_percent" {
+			if metric.Units != UnitsPercent || metric.ValueType != ValueFloat64 {
+				t.Fatalf("incorrect percentage metadata: %#v", metric)
+			}
+		} else if metric.Units != UnitsCountPerSec || metric.ValueType != ValueFloat64 {
+			t.Fatalf("page metrics must expose floating-point rates: %#v", metric)
 		}
 	}
 	for _, name := range []string{"Linux_numa_hit", "Linux_numa_miss", "Linux_numa_interleave_hit", "Linux_numa_local_node", "Linux_numa_other_node", "Linux_numa_local_percent", "Linux_numa_remote_percent", "numa_node0_allocations", "numa_node2_allocations"} {
@@ -73,6 +77,9 @@ func TestNumaDiscoveryMetadata(t *testing.T) {
 		t.Fatalf("got %d counters, want 9", len(counters))
 	}
 	for _, counter := range counters {
+		if counter.Units != UnitsCount || counter.ValueType != ValueUInt64 {
+			t.Errorf("raw counters must retain unsigned interval values: %#v", counter)
+		}
 		if counter.CounterType != CounterTypeValue {
 			t.Errorf("%s must have VALUE semantics, got %v", counter.Name, counter.CounterType)
 		}

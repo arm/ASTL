@@ -9,6 +9,9 @@
 #include "numa/numa_collector.hpp"
 namespace astl {
 namespace {
+constexpr double kMicrosecondsPerSecond =
+    static_cast<double>(std::chrono::duration_cast<SampleMicroseconds>(std::chrono::seconds{1}).count());
+
 auto NumaNativeNow() -> uint64_t {
   return static_cast<uint64_t>(
       std::chrono::time_point_cast<SampleMicroseconds>(ClockMonotonicRaw::now()).time_since_epoch().count());
@@ -56,6 +59,7 @@ auto NumaCollector::ExecuteCollectionOperations(const OperationSequence& operati
   auto snapshot = numa::Read(_files, _nodes);
   if (!snapshot) {
     _previous.clear();
+    _previous_ticks.clear();
     return snapshot.error();
   }
   std::vector<RawSampledData> samples;
@@ -65,11 +69,20 @@ auto NumaCollector::ExecuteCollectionOperations(const OperationSequence& operati
     if (!read) {
       return ASTL_STATUS_BAD_ARGUMENT;
     }
-    auto&      previous = _previous[read->GetId()];
-    const auto delta    = numa::Delta(previous, *snapshot, read->node);
-    previous            = *snapshot;
+    auto&      previous            = _previous[read->GetId()];
+    const auto delta               = numa::Delta(previous, *snapshot, read->node);
+    const auto previous_tick       = _previous_ticks[read->GetId()];
+    _previous_ticks[read->GetId()] = tick;
+    previous                       = *snapshot;
     if (delta) {
       if (auto value = NumaValue(*read, *delta)) {
+        if (read->rate) {
+          if (tick <= previous_tick) {
+            continue;
+          }
+          *value = AstlValue{static_cast<double>(std::get<uint64_t>(value->value)) * kMicrosecondsPerSecond /
+                             static_cast<double>(tick - previous_tick)};
+        }
         samples.emplace_back(read->GetId(), std::move(*value), tick);
       }
     }

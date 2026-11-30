@@ -56,7 +56,7 @@ struct Fixture {
     file << "numa_hit " << local << "\nnuma_miss " << remote << "\nnuma_foreign 0\ninterleave_hit 0\nlocal_node "
          << local << "\nother_node " << remote << "\n";
   }
-  void Configure(astl_collection_mode_t mode = ASTL_COLLECTION_MODE_IMMEDIATE) {
+  void Configure(astl_collection_mode_t mode = ASTL_COLLECTION_MODE_IMMEDIATE, bool rate = false) {
     CollectionOperations ops{.operationsBeforeStart{},
                              .operationsAtStart{},
                              .operationsOnSample{},
@@ -65,9 +65,14 @@ struct Fixture {
                              .requirements{CollectorCapability{CollectorType::NUMA}}};
     for (const auto field : {NumaField::HIT, NumaField::MISS, NumaField::INTERLEAVE_HIT, NumaField::LOCAL_NODE,
                              NumaField::OTHER_NODE, NumaField::LOCAL_PERCENT, NumaField::REMOTE_PERCENT}) {
-      ops.operationsOnSample.push_back(std::make_unique<NumaReadOperation>(field, ""));
+      if (rate && field != NumaField::HIT) {
+        continue;
+      }
+      ops.operationsOnSample.push_back(std::make_unique<NumaReadOperation>(field, "", rate));
     }
-    ops.operationsOnSample.push_back(std::make_unique<NumaReadOperation>(NumaField::ALLOCATIONS, "node2"));
+    if (!rate) {
+      ops.operationsOnSample.push_back(std::make_unique<NumaReadOperation>(NumaField::ALLOCATIONS, "node2"));
+    }
     astl_collection_params_t params{};
     params.collection_mode   = mode;
     params.sampling_interval = 1000;
@@ -248,4 +253,27 @@ TEST_CASE("NUMA aggregation rejects overflow and changed node sets", "[numa]") {
   CHECK_FALSE(astl::numa::Delta(previous, current, ""));
   current.erase("node2");
   CHECK_FALSE(astl::numa::Delta(previous, current, ""));
+}
+
+TEST_CASE("NUMA page rates use elapsed time and rebaseline after a reset", "[numa]") {
+  Fixture fixture;
+  fixture.Configure(ASTL_COLLECTION_MODE_IMMEDIATE, true);
+  fixture.Read();
+  fixture.Read();
+  REQUIRE_FALSE(fixture.sink.samples.empty());
+  CHECK(std::get<double>(fixture.sink.samples.front().value.value) == 0.0);
+  const auto previous_tick = fixture.sink.samples.front().raw_tick;
+  fixture.Write("node0", 130, 50);
+  fixture.Read();
+  REQUIRE(fixture.sink.samples.size() == 1);
+  const auto elapsed = fixture.sink.samples.front().raw_tick - previous_tick;
+  REQUIRE(elapsed > 0);
+  const auto expected = 30.0 * 1'000'000.0 / static_cast<double>(elapsed);
+  CHECK(std::get<double>(fixture.sink.samples.front().value.value) == expected);
+  fixture.Write("node0", 1, 1);
+  fixture.Read();
+  CHECK(fixture.sink.samples.empty());
+  fixture.Read();
+  REQUIRE_FALSE(fixture.sink.samples.empty());
+  CHECK(std::get<double>(fixture.sink.samples.front().value.value) == 0.0);
 }

@@ -16,6 +16,12 @@ All notable user-facing changes to the ASTL public API are recorded here.
 
 ### Breaking
 
+- NUMA page metrics now return floating-point pages per second with
+  `ASTL_UNITS_COUNTPERSEC`, replacing unsigned counts per sampling interval under
+  the existing metric names. Rates use actual elapsed monotonic time and reset
+  their baselines after failed reads, counter resets, and lifecycle transitions.
+  Raw page counters retain unsigned interval counts; locality percentages are unchanged.
+
 ## 0.2.0 - 2026-11-19
 
 ### Fixed

@@ -57,6 +57,7 @@ class NumaCollector : public ICollector {
   FileInterface                                   _files;
   std::vector<std::string>                        _nodes;
   std::unordered_map<OperationId, numa::Snapshot> _previous;
+  std::unordered_map<OperationId, uint64_t>       _previous_ticks;
   IRawSampleSink*                                 _sample_sink{nullptr};
   CollectionState                                 _collection_state{CollectionState::UNCONFIGURED};
   astl::compat::optional<CollectionConfiguration> _configuration;

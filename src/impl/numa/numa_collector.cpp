@@ -41,6 +41,7 @@ auto NumaCollector::ConfigureCollection(CollectionConfiguration&& configuration)
     }
   }
   _previous.clear();
+  _previous_ticks.clear();
   _configuration    = std::move(configuration);
   _collection_state = CollectionState::CONFIGURED;
   return ExecuteCollectionOperations(_configuration->Operations().operationsBeforeStart);
@@ -52,6 +53,7 @@ auto NumaCollector::ClearCollectionState() -> astl_status_code {
     return ASTL_STATUS_COLLECTION_ALREADY_RUNNING;
   }
   _previous.clear();
+  _previous_ticks.clear();
   _configuration.reset();
   _collection_state = CollectionState::UNCONFIGURED;
   return ASTL_STATUS_SUCCESS;
@@ -67,6 +69,7 @@ auto NumaCollector::StartCollection() -> astl_status_code {
     return ASTL_STATUS_BAD_CONFIGURATION;
   }
   _previous.clear();
+  _previous_ticks.clear();
 
   auto result = ExecuteStartModeOperations();
   if (result == ASTL_STATUS_SUCCESS) {
@@ -97,6 +100,7 @@ auto NumaCollector::ResumeCollection() -> astl_status_code {
     return status;
   }
   _previous.clear();
+  _previous_ticks.clear();
   if (_periodic_sampler) {
     _periodic_sampler->Resume();
   } else {
@@ -122,6 +126,7 @@ auto NumaCollector::StopCollection() -> astl_status_code {
   if (result == ASTL_STATUS_SUCCESS) {
     _collection_state = CollectionState::STOPPED;
     _previous.clear();
+    _previous_ticks.clear();
   }
   return result;
 }

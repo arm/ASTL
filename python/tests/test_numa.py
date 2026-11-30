@@ -49,6 +49,10 @@ assert all(counter.counter_type == astl.CounterType.VALUE for counter in counter
 assert all(counter.units == astl.Units.COUNT for counter in counters)
 metrics = {metric.name: metric for metric in astl.get_metrics(target)}
 assert len(metrics) == 9
+for name, page_metric in metrics.items():
+    if name not in {"Linux_numa_local_percent", "Linux_numa_remote_percent"}:
+        assert page_metric.units == astl.Units.COUNTPERSEC, name
+        assert page_metric.value_type == astl.ValueType.FLOAT64, name
 assert {"numa_node0_allocations", "numa_node2_allocations"} <= metrics.keys()
 metric = metrics["Linux_numa_local_percent"]
 assert metric.units == astl.Units.PERCENT

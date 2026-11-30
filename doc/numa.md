@@ -25,7 +25,11 @@ The `numa` target exposes metrics in the existing `memory` group and raw counter
 | `Linux_numa_remote_percent` | Other pages / (local + other pages) during the interval        |
 | `numa_nodeN_allocations`    | Local + other pages allocated on discovered node N             |
 
-Page values are unsigned interval deltas, not rates or bytes. The first read is a
+Page metrics are floating-point rates in pages per second (`ASTL_UNITS_COUNTPERSEC`).
+They divide the interval page delta by the actual elapsed monotonic time between
+source snapshots. Existing metric names are retained, but their units and value
+types change from unsigned counts to floating-point rates. Raw page counters
+continue to expose unsigned interval counts. The first read establishes a
 baseline and emits no values. Percentages are absolute readings: raw counters use
 basis points (10000 means 100%) with COUNT units; metric values are floating-point percentages
 (0–100). Both percentages are zero when there were no allocations. All raw
