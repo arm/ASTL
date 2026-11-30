@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - name: 🔑 Create source checkout token
+        if: github.repository == 'Arm-Debug/ASTL'
         id: source-checkout-token
         uses: actions/create-github-app-token@v3
         with:
@@ -48,7 +49,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          token: ${{ steps.source-checkout-token.outputs.token }}
+          token: ${{ steps.source-checkout-token.outputs.token || github.token }}
           submodules: true
 
       - name: ⤵️ Install vcpkg toolchain
@@ -142,6 +143,7 @@ jobs:
 
     steps:
       - name: 🔑 Create source checkout token
+        if: github.repository == 'Arm-Debug/ASTL' && contains(matrix.os, 'ubuntu')
         id: source-checkout-token
         uses: actions/create-github-app-token@v3
         with:
@@ -157,8 +159,8 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          token: ${{ steps.source-checkout-token.outputs.token }}
-          submodules: true
+          token: ${{ steps.source-checkout-token.outputs.token || github.token }}
+          submodules: ${{ contains(matrix.os, 'ubuntu') }}
 
       - name: ⤵️ Download Ubuntu vcpkg binaries
         if: contains(matrix.os, 'ubuntu')
@@ -324,8 +326,8 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      # TODO - remove this step one mock-SCMI is available from Arm/mock-SCMI OSS repo
       - name: 🔑 Create source checkout token
+        if: github.repository == 'Arm-Debug/ASTL'
         id: source-checkout-token
         uses: actions/create-github-app-token@v3
         with:
@@ -338,9 +340,8 @@ jobs:
       - name: ⤵️ Checkout ASTL
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          # TODO - once mock-SCMI is available from Arm/mock-SCMI OSS repo, we can use secrets.GITHUB_TOKEN
-          token: ${{ steps.source-checkout-token.outputs.token }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          token: ${{ steps.source-checkout-token.outputs.token || github.token }}
           submodules: true
           persist-credentials: false
 

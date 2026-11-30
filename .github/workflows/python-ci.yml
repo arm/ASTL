@@ -30,6 +30,7 @@ jobs:
 
     steps:
       - name: Create source checkout token
+        if: github.repository == 'Arm-Debug/ASTL'
         id: source-checkout-token
         uses: actions/create-github-app-token@v3
         with:
@@ -42,7 +43,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          token: ${{ steps.source-checkout-token.outputs.token }}
+          token: ${{ steps.source-checkout-token.outputs.token || github.token }}
           submodules: true
 
       - name: Install build tooling
