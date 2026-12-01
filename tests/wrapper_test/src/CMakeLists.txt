@@ -13,6 +13,7 @@ endif()
 add_executable(
   wrapper_test
   wrapper_test.cpp
+  global_collection_tests.cpp
   empty_result_api_tests.cpp
   numa_api_tests.cpp
   metric_groups_tests.cpp
@@ -27,6 +28,7 @@ if(MSVC)
   foreach(
     wrapper_src IN
     ITEMS wrapper_test.cpp
+          global_collection_tests.cpp
           empty_result_api_tests.cpp
           metric_groups_tests.cpp
           metric_state_discovery_tests.cpp
@@ -74,6 +76,16 @@ astl_discover_tests(
   PROPERTIES
   ENVIRONMENT
   "ASTL_CONFIG_DIR=${CMAKE_SOURCE_DIR}/tests/config;DEBUGINFOD_URLS=")
+
+# The logger reads its level once at process startup. Exercise recoverable target lookup misses with error logging
+# enabled to protect the public last-status detail. Coverage shards already include these cases exactly once.
+if(NOT ENABLE_COVERAGE)
+  add_test(NAME global_collection_error_logging COMMAND wrapper_test "[global_collection_logging]")
+  set_tests_properties(
+    global_collection_error_logging
+    PROPERTIES ENVIRONMENT "ASTL_CONFIG_DIR=${CMAKE_SOURCE_DIR}/tests/config;ASTL_LOG_LEVEL=ERROR;DEBUGINFOD_URLS="
+               LABELS "global_collection;wrapper")
+endif()
 
 astl_add_coverage_shards(wrapper_test SHARD_COUNT 2 ENVIRONMENT
                          "ASTL_CONFIG_DIR=${CMAKE_SOURCE_DIR}/tests/config;DEBUGINFOD_URLS=")

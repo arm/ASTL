@@ -486,6 +486,40 @@ main fields are:
 - `sampling_interval`
 - `collection_mode`
 
+The global counter and metric configuration calls apply each requested handle to
+**every target that supports it**. A handle can represent instances on several
+targets; targets receive only the supported subset of the requested handles.
+Repeated handles are collected once per target, preserving first-occurrence order.
+Targets with no matching handles are not configured.
+
+Global metric-group configuration likewise selects every applicable target and
+deduplicates metrics shared by the selected groups on each target.
+
+All three global configuration calls resolve the complete selection before
+resetting collection state. Invalid handles fail the call without clearing the
+previous configuration or samples. An empty target inventory returns
+`ASTL_STATUS_NO_TARGET_FOUND`. If the handles are valid but none apply to any
+target, the call returns the corresponding status:
+
+- Counters: `ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET`
+- Metrics: `ASTL_STATUS_METRIC_NOT_SUPPORTED_ON_TARGET`
+- Metric groups: `ASTL_STATUS_METRIC_GROUP_NOT_SUPPORTED_ON_TARGET`
+
+These calls begin a **fresh collection**: they clear previous configurations and
+collected samples on all targets, including targets outside the new selection.
+If any target is starting, started, or paused, the call returns
+`ASTL_STATUS_COLLECTION_ALREADY_RUNNING` before resetting collection state.
+Selection validation or reset failure ends the call without attempting target
+configuration. Otherwise, the global reset happens exactly once.
+
+Every applicable target is attempted in discovery order, even if an earlier
+target fails. After all attempts, the call returns the first configuration error,
+or `ASTL_STATUS_SUCCESS` if every attempt succeeds. Successfully configured
+targets remain configured, including successes after a failed target. The
+last-status diagnostic describes the first failure. There is no rollback to the
+previous collection after the reset, so a caller must check the result before
+starting collection.
+
 ### Collection Lifecycle
 
 - `astlReadImmediateOnTarget`: Trigger an immediate read on one target with
@@ -1134,9 +1168,6 @@ Raw ASTL metrics:
 
 ### Blind Spots And Gaps To Address Before First Release
 
-- `astlConfigureCounterCollection()` still returns
-  `ASTL_STATUS_NOT_IMPLEMENTED` for cross-target counter configuration. Only the
-  on-target counter configuration path is implemented today.
 - Pause and resume are implemented by `astlPauseCollectionOnTarget()`,
   `astlPauseCollection()`, `astlResumeCollectionOnTarget()`, and
   `astlResumeCollection()`. The calls propagate the orchestrator result through

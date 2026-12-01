@@ -390,7 +390,7 @@ TEST_CASE("C interface interleaves all lifecycle and sample retrieval flavors",
             break;
           case 1:
             status = ConfigureCounterCollection(&collection_params, &fake_counter_handle, 1);
-            if (!is_allowed(status, {ASTL_STATUS_INTERNAL_ERROR})) {
+            if (!is_allowed(status, {ASTL_STATUS_BAD_ARGUMENT})) {
               all_ok.store(false, std::memory_order_release);
             }
             break;
@@ -402,7 +402,7 @@ TEST_CASE("C interface interleaves all lifecycle and sample retrieval flavors",
             break;
           case 3:
             status = ConfigureMetricCollection(&collection_params, &fake_metric_handle, 1);
-            if (!is_allowed(status, {ASTL_STATUS_INTERNAL_ERROR})) {
+            if (!is_allowed(status, {ASTL_STATUS_INVALID_METRIC_HANDLE})) {
               all_ok.store(false, std::memory_order_release);
             }
             break;

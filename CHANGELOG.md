@@ -12,7 +12,14 @@ All notable user-facing changes to the ASTL public API are recorded here.
 
 ### Added
 
+- Implemented `astlConfigureCounterCollection` and `astlConfigureMetricCollection` across all targets supporting the
+  selected handles. Both APIs deduplicate handles and begin a fresh collection after resolving the entire selection.
+
 ### Changed
+
+- Global counter, metric, and metric-group configuration now attempt every applicable target even when an earlier
+  target fails. They reset collection state once, retain every successful configuration, and return the first error
+  and its diagnostic after all attempts. Global metric-group configuration no longer stops at the first failure.
 
 ### Breaking
 

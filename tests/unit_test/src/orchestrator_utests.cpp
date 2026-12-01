@@ -2216,8 +2216,12 @@ TEST_CASE("Orchestrator::ConfigureMetricCollection does not reset again while co
           astl::Orchestrator::TargetCollectionState::UNCONFIGURED);
   REQUIRE(collector_manager_ptr->clear_configured_collection_calls == 2);
 
-  REQUIRE(orchestrator.ConfigureMetricCollection(target0_ptr, &params, metrics) == ASTL_STATUS_SUCCESS);
-  REQUIRE(orchestrator.ConfigureMetricCollection(target1_ptr, &params, metrics) == ASTL_STATUS_SUCCESS);
+  REQUIRE(orchestrator.ConfigureMetricCollection(target0_ptr, &params, metrics,
+                                                 astl::Orchestrator::CollectionConfigureResetPolicy::ALREADY_RESET) ==
+          ASTL_STATUS_SUCCESS);
+  REQUIRE(orchestrator.ConfigureMetricCollection(target1_ptr, &params, metrics,
+                                                 astl::Orchestrator::CollectionConfigureResetPolicy::ALREADY_RESET) ==
+          ASTL_STATUS_SUCCESS);
   REQUIRE(astl::GetActiveWallClockCorrelation() == next_reference);
   REQUIRE(collector_manager_ptr->clear_configured_collection_calls == 2);
   REQUIRE(configured_operation_ids ==

@@ -140,12 +140,22 @@ TEST_CASE("astlGetLastStatusString", "[wrapper]") {
   REQUIRE(AstlGetSystemInfo(static_cast<astl_platform_props_t*>(nullptr)) == ASTL_STATUS_BAD_ARGUMENT);
   REQUIRE(std::string(astlGetLastStatusString()) == "BAD_ARGUMENT");
 
-  astl_collection_params_t collection_params{};
-  const int                fake_metric    = 0;
-  collection_params.size                  = sizeof(astl_collection_params_t);
-  astl_metric_handle_t fake_metric_handle = static_cast<astl_metric_handle_t>(&fake_metric);
-  REQUIRE(ConfigureMetricCollection(&collection_params, &fake_metric_handle, 1) == ASTL_STATUS_INTERNAL_ERROR);
-  REQUIRE(std::string(astlGetLastStatusString()) == "NOT_IMPLEMENTED");
+  {
+    auto metric_manager = std::make_unique<MockMetricManager>();
+    REQUIRE_CALL(*metric_manager, GetAvailableMetrics(_))
+        .RETURN(astl::compat::unexpected{astl::kInternalNotImplemented});
+    auto [orchestrator, expectations] = MakeMinimalOrchestrator(std::move(metric_manager));
+    std::vector<std::unique_ptr<astl::ITarget>> targets;
+    targets.push_back(std::make_unique<astl::Target>("diagnostic-target", "", astl::CollectorType::UNKNOWN));
+    const auto* target = targets.front().get();
+    REQUIRE(orchestrator->SetTargets(std::move(targets)) == ASTL_STATUS_SUCCESS);
+    TestOrchestratorInjector injector(std::move(orchestrator));
+    astl_metric_props_t      metric{};
+    metric.size = sizeof(metric);
+    uint32_t metric_count{1};
+    REQUIRE(GetMetricsOnTarget(target, &metric, &metric_count) == ASTL_STATUS_INTERNAL_ERROR);
+    REQUIRE(std::string(astlGetLastStatusString()) == "NOT_IMPLEMENTED");
+  }
 
   REQUIRE(AstlGetSystemInfo(&system_info) == ASTL_STATUS_SUCCESS);
   REQUIRE(std::string(astlGetLastStatusString()).empty());
@@ -879,41 +889,6 @@ TEST_CASE("astlConfigureCounterCollectionOnTarget", "[Enumerate targets, counter
           ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET);
 }
 
-TEST_CASE("astlConfigureCounterCollection", "[Test wrapper C->C++ wrapper code][wrapper]") {
-  REQUIRE(ConfigureCounterCollection(nullptr, nullptr, 0) == ASTL_STATUS_BAD_ARGUMENT);
-  constexpr uint32_t       sampling_interval_ms{100};
-  astl_collection_params_t collection_params{sizeof(astl_collection_params_t),
-                                             ASTL_COLLECTION_PARAMETERS_FLAG_OPTIMIZE_MEMORY, sampling_interval_ms,
-                                             ASTL_COLLECTION_MODE_SAMPLING};
-  REQUIRE(ConfigureCounterCollection(&collection_params, nullptr, 0) == ASTL_STATUS_BAD_ARGUMENT);
-  std::vector<astl_counter_handle_t> counter_handles{kAFew};
-  // test handler for unmatched size/version of the collection_params struct
-  collection_params.size = sizeof(astl_collection_params_t) - 1;
-  REQUIRE(ConfigureCounterCollection(&collection_params, counter_handles.data(),
-                                     static_cast<uint32_t>(counter_handles.size())) == ASTL_STATUS_OLD_STRUCT_VERSION);
-  collection_params.size = sizeof(astl_collection_params_t) + 1;
-  REQUIRE(ConfigureCounterCollection(&collection_params, counter_handles.data(),
-                                     static_cast<uint32_t>(counter_handles.size())) == ASTL_STATUS_NEW_STRUCT_VERSION);
-  collection_params.size = sizeof(astl_collection_params_t);
-
-  // 0-sized output buffer counts as an error
-  REQUIRE(ConfigureCounterCollection(&collection_params, counter_handles.data(), 0) == ASTL_STATUS_BAD_ARGUMENT);
-
-  // create mock targets and have them expect a call to ConfigureCounterCollection
-  auto                                        mock_target_1 = std::make_unique<MockTarget>();
-  auto                                        mock_target_2 = std::make_unique<MockTarget>();
-  std::vector<std::unique_ptr<astl::ITarget>> mock_targets;
-  mock_targets.push_back(std::move(mock_target_1));
-  mock_targets.push_back(std::move(mock_target_2));
-  auto [orchestrator, expectations] = MakeMinimalOrchestrator();
-  orchestrator->SetTargets(std::move(mock_targets));
-  TestOrchestratorInjector injector(std::move(orchestrator));
-
-  // Not implemented yet
-  REQUIRE(ConfigureCounterCollection(&collection_params, counter_handles.data(),
-                                     static_cast<uint32_t>(counter_handles.size())) == ASTL_STATUS_INTERNAL_ERROR);
-}
-
 TEST_CASE("astlConfigureMetricCollectionOnTarget", "[bad parameters][wrapper]") {
   // create mock target
   auto                                        mock_target_1 = std::make_unique<MockTarget>();
@@ -924,16 +899,6 @@ TEST_CASE("astlConfigureMetricCollectionOnTarget", "[bad parameters][wrapper]") 
   TestOrchestratorInjector injector(std::move(orchestrator));
 
   REQUIRE(ConfigureMetricCollectionOnTarget(nullptr, nullptr, nullptr, 0) == ASTL_STATUS_BAD_ARGUMENT);
-}
-
-TEST_CASE("astlConfigureMetricCollection", "[unimplemented for now][wrapper]") {
-  REQUIRE(ConfigureMetricCollection(nullptr, nullptr, 0) == ASTL_STATUS_BAD_ARGUMENT);
-
-  astl_collection_params_t collection_params{};
-  const int                fake_metric    = 0;
-  collection_params.size                  = sizeof(astl_collection_params_t);
-  astl_metric_handle_t fake_metric_handle = static_cast<astl_metric_handle_t>(&fake_metric);
-  REQUIRE(ConfigureMetricCollection(&collection_params, &fake_metric_handle, 1) == ASTL_STATUS_INTERNAL_ERROR);
 }
 
 TEST_CASE("astlReadImmediateOnTarget", "[1 works, one doesn't][wrapper]") {
@@ -2902,7 +2867,8 @@ TEST_CASE("Clock reference survives invalid configuration and refreshes with a c
   params.size                      = sizeof(params);
   const int            fake_metric = 0;
   astl_metric_handle_t handle      = &fake_metric;
-  REQUIRE(ConfigureMetricCollection(&params, &handle, 1) == ASTL_STATUS_INTERNAL_ERROR);
+  // With no discovered targets, global configuration fails before changing the loaded session.
+  REQUIRE(ConfigureMetricCollection(&params, &handle, 1) == ASTL_STATUS_NO_TARGET_FOUND);
   REQUIRE(astl::GetActiveWallClockCorrelation() == archived);
   const auto before = astl::ClockMonotonicRaw::now().time_since_epoch().count();
   REQUIRE(instance->ResetCollectionStateForCleanConfigure() == ASTL_STATUS_SUCCESS);

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -187,20 +188,28 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    */
   auto SetTargets(std::vector<std::unique_ptr<ITarget>> new_targets) -> astl_status_code;
 
+  enum class CollectionConfigureResetPolicy {
+    AUTOMATIC,
+    ALREADY_RESET,  // The caller reset this batch and serializes it against other collection operations.
+  };
+
   /**
    * @brief For a given target, enable collection on a set of measurable Counters.
    *
    * @param target The target from which the collection will be sampled
    * @param collection_params Specifies how the collection should be gathered
    * @param counters The set of data points to collect
+   * @param reset_policy Whether the caller already reset collection state for this batch
    *
    * @return error status code:
    *   - ASTL_STATUS_SUCCESS: success
    *   - ASTL_STATUS_INVALID_TARGET_HANDLE: the given target is unrecognized
    *   - ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET: one of the given counters is not associated with the target
    */
-  auto ConfigureCounterCollection(const ITarget *target, const astl_collection_params_t *collection_params,
-                                  std::span<const astl_counter_handle_t> counters) -> astl_status_code;
+  auto ConfigureCounterCollection(
+      const ITarget *target, const astl_collection_params_t *collection_params,
+      std::span<const astl_counter_handle_t> counters,
+      CollectionConfigureResetPolicy reset_policy = CollectionConfigureResetPolicy::AUTOMATIC) -> astl_status_code;
 
   /**
    * @brief For a given target, enable collection on a set of measurable Metrics.
@@ -208,21 +217,24 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    * @param target The target from which the collection will be sampled
    * @param collection_params Specifies how the collection should be gathered
    * @param metrics The set of data points to collect
+   * @param reset_policy Whether the caller already reset collection state for this batch
    *
    * @return error status code:
    *   - ASTL_STATUS_SUCCESS: success
    *   - ASTL_STATUS_INVALID_TARGET_HANDLE: the given target is unrecognized
    *   - ASTL_STATUS_METRIC_NOT_SUPPORTED_ON_TARGET: one of the given metrics is not associated with the target
    */
-  auto ConfigureMetricCollection(const ITarget *target, const astl_collection_params_t *collection_params,
-                                 std::span<const astl_metric_handle_t> metrics) -> astl_status_code;
+  auto ConfigureMetricCollection(
+      const ITarget *target, const astl_collection_params_t *collection_params,
+      std::span<const astl_metric_handle_t> metrics,
+      CollectionConfigureResetPolicy reset_policy = CollectionConfigureResetPolicy::AUTOMATIC) -> astl_status_code;
 
   /**
    * @brief Reset collection-scoped state before a multi-target configure sequence.
    *
    * This is intended for wrapper flows that configure several targets as one user operation. It
    * clears stale stopped/configured state once so OperationIds can be reused safely across the new
-   * batch.
+   * batch. Subsequent calls in that serialized batch must pass ALREADY_RESET explicitly.
    */
   auto ResetCollectionStateForCleanConfigure() -> astl_status_code;
 
@@ -446,6 +458,11 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
                                             astl::EmptyResultReason            &empty_reason) const
       -> astl::compat::optional<astl_status_code>;
 
+  auto ValidateCollectionConfigurationTarget(const ITarget *target, std::string_view operation_name) const
+      -> astl_status_code;
+  auto ConfigureCollectionOperations(const ITarget *target, const astl_collection_params_t *collection_params,
+                                     astl::compat::expected<CollectionOperations, astl_status_code> operations)
+      -> astl_status_code;
   auto CompleteCollectionConfiguration(const ITarget *target, const astl_collection_params_t &params,
                                        std::span<const OperationId> active_operation_ids) -> astl_status_code;
   auto ClearFailedCollectionConfiguration(const ITarget *target) -> void;
@@ -589,9 +606,10 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    * sample cache file so subsequent reads do not replay stale samples from an earlier
    * configuration.
    */
-  auto        ResetTargetCollectionArtifacts(const ITarget *target) -> astl_status_code;
-  auto        ResetAllCollectionArtifacts() -> astl_status_code;
-  auto        ResetOperationIdsForCleanConfigure(const ITarget *target) -> astl_status_code;
+  auto ResetTargetCollectionArtifacts(const ITarget *target) -> astl_status_code;
+  auto ResetAllCollectionArtifacts() -> astl_status_code;
+  auto ResetOperationIdsForCleanConfigure(const ITarget *target, CollectionConfigureResetPolicy reset_policy)
+      -> astl_status_code;
   auto        ResetCollectionStateForCleanConfigureLocked() -> astl_status_code;
   auto        MarkAllTargetsUnconfigured() -> void;
   auto        ResetFinalOutputEmissionState() -> void;
@@ -645,7 +663,6 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
                      _target_resume_timestamps;  // last resume time
   mutable std::mutex _collection_state_mutex;    // protects lifecycle state and pause/resume timestamp maps
   std::mutex         _configure_mutex;           // serializes configuration, start, and immediate acquisition
-  bool               _clean_configure_reset_pending{false};
 
   std::unique_ptr<ITopologyManager>   _topology_manager;       // manages the set of Targets
   std::unique_ptr<ICollectorManager>  _collector_manager;      // manages the collection of raw samples

@@ -2217,14 +2217,14 @@ auto ExpandMetricGroupHandlesForTarget(astl::IMetricManager* metric_manager, con
   return metric_handles;
 }
 
-auto DeduplicateMetricHandles(std::span<const astl_metric_handle_t> metric_handles)
-    -> std::vector<astl_metric_handle_t> {
-  std::vector<astl_metric_handle_t>        deduplicated_handles;
-  std::unordered_set<astl_metric_handle_t> seen_metric_handles;
-  deduplicated_handles.reserve(metric_handles.size());
+template <typename Handle>
+auto DeduplicateCollectionHandles(std::span<const Handle> handles) -> std::vector<Handle> {
+  std::vector<Handle>        deduplicated_handles;
+  std::unordered_set<Handle> seen_handles;
+  deduplicated_handles.reserve(handles.size());
 
-  std::copy_if(metric_handles.begin(), metric_handles.end(), std::back_inserter(deduplicated_handles),
-               [&](const auto& metric_handle) { return seen_metric_handles.insert(metric_handle).second; });
+  std::copy_if(handles.begin(), handles.end(), std::back_inserter(deduplicated_handles),
+               [&](const auto& handle) { return seen_handles.insert(handle).second; });
 
   return deduplicated_handles;
 }
@@ -2242,17 +2242,18 @@ struct ConfigureCounterCollectionOnTargetRequest {
   std::span<const astl_counter_handle_t> counter_handles;
 };
 
-struct MetricGroupCollectionContext {
+struct CollectionContext {
   astl::Orchestrator*   orchestrator{nullptr};
   astl::IMetricManager* metric_manager{nullptr};
 };
 
-struct TargetMetricHandles {
-  const astl::ITarget*              target{nullptr};
-  std::vector<astl_metric_handle_t> metric_handles;
+template <typename Handle>
+struct TargetCollectionHandles {
+  const astl::ITarget* target{nullptr};
+  std::vector<Handle>  handles{};
 };
 
-auto ResolveMetricGroupCollectionContext() -> astl::compat::expected<MetricGroupCollectionContext, astl_status_code> {
+auto ResolveCollectionContext() -> astl::compat::expected<CollectionContext, astl_status_code> {
   auto orchestrator_or_error = GetOrchestratorInstance();
   if (!orchestrator_or_error) {
     return astl::compat::unexpected(orchestrator_or_error.error());
@@ -2263,7 +2264,7 @@ auto ResolveMetricGroupCollectionContext() -> astl::compat::expected<MetricGroup
     return astl::compat::unexpected(get_metric_manager_result.error());
   }
 
-  return MetricGroupCollectionContext{
+  return CollectionContext{
       .orchestrator   = *orchestrator_or_error,
       .metric_manager = *get_metric_manager_result,
   };
@@ -2306,15 +2307,15 @@ auto ParseConfigureCounterCollectionOnTargetRequest(const astl_configure_counter
   }();
 }
 
-auto ResolveMetricGroupHandlesOnTargets(const MetricGroupCollectionContext&         context,
+auto ResolveMetricGroupHandlesOnTargets(const CollectionContext&                    context,
                                         std::span<const astl_metric_group_handle_t> metric_group_handles)
-    -> astl::compat::expected<std::vector<TargetMetricHandles>, astl_status_code> {
+    -> astl::compat::expected<std::vector<TargetCollectionHandles<astl_metric_handle_t>>, astl_status_code> {
   const auto& targets = context.orchestrator->GetTargets();
   if (targets.empty()) {
     return astl::compat::unexpected{ASTL_STATUS_NO_TARGET_FOUND};
   }
 
-  std::vector<TargetMetricHandles> target_metric_handles;
+  std::vector<TargetCollectionHandles<astl_metric_handle_t>> target_metric_handles;
   target_metric_handles.reserve(targets.size());
   for (const auto& target_ptr : targets) {
     auto metric_handles_or_error =
@@ -2323,8 +2324,8 @@ auto ResolveMetricGroupHandlesOnTargets(const MetricGroupCollectionContext&     
       return astl::compat::unexpected{metric_handles_or_error.error()};
     }
     if (!metric_handles_or_error->empty()) {
-      target_metric_handles.push_back(
-          TargetMetricHandles{.target = target_ptr.get(), .metric_handles = std::move(*metric_handles_or_error)});
+      target_metric_handles.push_back(TargetCollectionHandles<astl_metric_handle_t>{
+          .target = target_ptr.get(), .handles = std::move(*metric_handles_or_error)});
     }
   }
   if (target_metric_handles.empty()) {
@@ -2333,38 +2334,121 @@ auto ResolveMetricGroupHandlesOnTargets(const MetricGroupCollectionContext&     
   return target_metric_handles;
 }
 
-auto ConfigureResolvedMetricGroupsOnTargets(const MetricGroupCollectionContext&     context,
-                                            const astl_collection_params_t*         collection_params,
-                                            const std::vector<TargetMetricHandles>& target_metric_handles)
-    -> astl_status_code {
-  auto status = ASTL_STATUS_SUCCESS;
-  for (const auto& target_config : target_metric_handles) {
-    std::span<const astl_metric_handle_t> metric_handle_span{target_config.metric_handles};
-    status =
-        context.orchestrator->ConfigureMetricCollection(target_config.target, collection_params, metric_handle_span);
-    if (status != ASTL_STATUS_SUCCESS) {
-      break;
+template <typename Handle, typename Configure>
+auto ConfigureResolvedCollectionOnTargets(const CollectionContext&                            context,
+                                          const astl_collection_params_t*                     collection_params,
+                                          const std::vector<TargetCollectionHandles<Handle>>& selections,
+                                          Configure configure) -> astl_status_code {
+  const auto reset_status = context.orchestrator->ResetCollectionStateForCleanConfigure();
+  if (reset_status != ASTL_STATUS_SUCCESS) {
+    return reset_status;
+  }
+  astl_status_code first_error = ASTL_STATUS_SUCCESS;
+  std::string      first_error_detail;
+  for (const auto& selection : selections) {
+    astl::ClearLastStatusString();
+    const auto status = (context.orchestrator->*configure)(
+        selection.target, collection_params, std::span<const Handle>{selection.handles},
+        astl::Orchestrator::CollectionConfigureResetPolicy::ALREADY_RESET);
+    if (status != ASTL_STATUS_SUCCESS && first_error == ASTL_STATUS_SUCCESS) {
+      first_error = status;
+      astl::MaybeSetLastStatusFallback(status);
+      first_error_detail = astl::GetLastStatusStringView();
     }
   }
-  return status;
+  // Later target failures may overwrite the thread-local diagnostic. Keep it paired with the returned error.
+  if (first_error != ASTL_STATUS_SUCCESS) {
+    astl::SetLastStatusString(std::move(first_error_detail));
+  }
+  return first_error;
 }
 
 auto ConfigureMetricGroupCollectionOnAllTargets(const astl_collection_params_t*             collection_params,
                                                 std::span<const astl_metric_group_handle_t> metric_group_handles)
     -> astl_status_code {
-  auto context_or_error = ResolveMetricGroupCollectionContext();
+  auto context_or_error = ResolveCollectionContext();
   auto status           = context_or_error ? ASTL_STATUS_SUCCESS : context_or_error.error();
   if (status == ASTL_STATUS_SUCCESS) {
     auto target_metric_handles = ResolveMetricGroupHandlesOnTargets(*context_or_error, metric_group_handles);
     status                     = target_metric_handles ? ASTL_STATUS_SUCCESS : target_metric_handles.error();
     if (status == ASTL_STATUS_SUCCESS) {
-      status = context_or_error->orchestrator->ResetCollectionStateForCleanConfigure();
-    }
-    if (status == ASTL_STATUS_SUCCESS) {
-      status = ConfigureResolvedMetricGroupsOnTargets(*context_or_error, collection_params, *target_metric_handles);
+      status = ConfigureResolvedCollectionOnTargets(*context_or_error, collection_params, *target_metric_handles,
+                                                    &astl::Orchestrator::ConfigureMetricCollection);
     }
   }
   return status;
+}
+
+template <typename Handle, typename Resolve>
+auto ResolveCollectionHandlesOnTargets(const CollectionContext& context, std::span<const Handle> requested_handles,
+                                       astl_status_code unsupported_status, Resolve resolve)
+    -> astl::compat::expected<std::vector<TargetCollectionHandles<Handle>>, astl_status_code> {
+  const auto& targets = context.orchestrator->GetTargets();
+  if (targets.empty()) {
+    return astl::compat::unexpected{ASTL_STATUS_NO_TARGET_FOUND};
+  }
+
+  const auto                                   unique_handles = DeduplicateCollectionHandles(requested_handles);
+  std::vector<TargetCollectionHandles<Handle>> selections;
+  selections.reserve(targets.size());
+  for (const auto& target : targets) {
+    TargetCollectionHandles<Handle> selection{.target = target.get(), .handles = {}};
+    selection.handles.reserve(unique_handles.size());
+    for (const auto handle : unique_handles) {
+      // A handle can have instances on several targets. The manager validates its
+      // registered identity before looking up the target-specific instance.
+      const auto instance = (context.metric_manager->*resolve)(handle, target.get());
+      if (instance) {
+        selection.handles.push_back(handle);
+      } else if (instance.error() != unsupported_status) {
+        return astl::compat::unexpected{instance.error()};
+      }
+    }
+    if (!selection.handles.empty()) {
+      selections.push_back(std::move(selection));
+    }
+  }
+  if (selections.empty()) {
+    return astl::compat::unexpected{unsupported_status};
+  }
+  return selections;
+}
+
+template <auto HandlesMember, auto CountMember, typename Params, typename Resolve, typename Configure>
+auto ConfigureCollectionOnAllTargets(const Params* params, astl_status_code unsupported_status, Resolve resolve,
+                                     Configure configure) noexcept -> astl_status_code {
+  return RunPublicApi([&]() noexcept -> astl_status_code {
+    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
+    const auto                  params_status = ValidateApiParams(params);
+    if (params_status != ASTL_STATUS_SUCCESS) {
+      return params_status;
+    }
+    const auto* collection_params = params->collection_params;
+    const auto* handles           = params->*HandlesMember;
+    const auto  count             = params->*CountMember;
+    if (!collection_params || !handles || count == 0) {
+      return ASTL_STATUS_BAD_ARGUMENT;
+    }
+    auto collection_status = GetStructVersionStatus(*collection_params);
+    if (collection_status == ASTL_STATUS_SUCCESS) {
+      collection_status = ValidateCollectionParamsFlags(collection_params);
+    }
+    if (collection_status != ASTL_STATUS_SUCCESS) {
+      return collection_status;
+    }
+
+    auto context = ResolveCollectionContext();
+    if (!context) {
+      return context.error();
+    }
+    auto selections =
+        ResolveCollectionHandlesOnTargets(*context, std::span{handles, count}, unsupported_status, resolve);
+    if (!selections) {
+      return selections.error();
+    }
+    // Resolve the entire request before the global reset discards the previous session.
+    return ConfigureResolvedCollectionOnTargets(*context, collection_params, *selections, configure);
+  });
 }
 
 }  // namespace
@@ -2396,40 +2480,10 @@ auto astlConfigureCounterCollectionOnTarget(const astl_configure_counter_collect
 
 auto astlConfigureCounterCollection(const astl_configure_counter_collection_params_t* params) noexcept
     -> astl_status_code {
-  return RunPublicApi([&]() noexcept -> astl_status_code {
-    return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
-      if (params_status != ASTL_STATUS_SUCCESS) {
-        return params_status;
-      }
-      const auto* collection_params = params->collection_params;
-      const auto* counter_handles   = params->counter_handles;
-      const auto  counter_count     = params->counter_count;
-      if (!collection_params || !counter_handles) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-      if (counter_count == 0) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-      const auto collection_params_struct_status = GetStructVersionStatus(*collection_params);
-      if (collection_params_struct_status != ASTL_STATUS_SUCCESS) {
-        return collection_params_struct_status;
-      }
-      const auto collection_flags_status = ValidateCollectionParamsFlags(collection_params);
-      if (collection_flags_status != ASTL_STATUS_SUCCESS) {
-        return collection_flags_status;
-      }
-
-      std::vector<const astl::ICounter*>     counters;
-      std::span<const astl_counter_handle_t> counter_handle_span{counter_handles, counter_count};
-      std::transform(begin(counter_handle_span), std::end(counter_handle_span), std::back_inserter(counters),
-                     [](const auto& counter_handle) { return static_cast<const astl::ICounter*>(counter_handle); });
-
-      (void)counter_handle_span;
-      return astl::kInternalNotImplemented;
-    }();
-  });
+  return ConfigureCollectionOnAllTargets<&astl_configure_counter_collection_params_t::counter_handles,
+                                         &astl_configure_counter_collection_params_t::counter_count>(
+      params, ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET, &astl::IMetricManager::GetCounterOnTarget,
+      &astl::Orchestrator::ConfigureCounterCollection);
 }
 
 /*** CONFIGURE METRICS ***/
@@ -2462,8 +2516,9 @@ auto astlConfigureMetricCollectionOnTarget(const astl_configure_metric_collectio
       if (!get_target_result) {
         return get_target_result.error();
       }
-      const auto* target                      = *get_target_result;
-      auto        deduplicated_metric_handles = DeduplicateMetricHandles({metric_handles, metric_count});
+      const auto* target = *get_target_result;
+      auto        deduplicated_metric_handles =
+          DeduplicateCollectionHandles(std::span<const astl_metric_handle_t>{metric_handles, metric_count});
       std::span<const astl_metric_handle_t> metric_handle_span{deduplicated_metric_handles};
       auto const&                           orchestrator_or_error = astl::Orchestrator::GetInstance();
       if (!orchestrator_or_error) {
@@ -2477,36 +2532,10 @@ auto astlConfigureMetricCollectionOnTarget(const astl_configure_metric_collectio
 
 auto astlConfigureMetricCollection(const astl_configure_metric_collection_params_t* params) noexcept
     -> astl_status_code {
-  return RunPublicApi([&]() noexcept -> astl_status_code {
-    return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
-      if (params_status != ASTL_STATUS_SUCCESS) {
-        return params_status;
-      }
-      const auto* collection_params = params->collection_params;
-      const auto* metric_handles    = params->metric_handles;
-      const auto  metric_count      = params->metric_count;
-      if (!collection_params || !metric_handles) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-      if (metric_count == 0) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-      const auto collection_params_struct_status = GetStructVersionStatus(*collection_params);
-      if (collection_params_struct_status != ASTL_STATUS_SUCCESS) {
-        return collection_params_struct_status;
-      }
-      const auto collection_flags_status = ValidateCollectionParamsFlags(collection_params);
-      if (collection_flags_status != ASTL_STATUS_SUCCESS) {
-        return collection_flags_status;
-      }
-
-      (void)metric_handles;
-      (void)metric_count;
-      return astl::kInternalNotImplemented;
-    }();
-  });
+  return ConfigureCollectionOnAllTargets<&astl_configure_metric_collection_params_t::metric_handles,
+                                         &astl_configure_metric_collection_params_t::metric_count>(
+      params, ASTL_STATUS_METRIC_NOT_SUPPORTED_ON_TARGET, &astl::IMetricManager::GetMetricOnTarget,
+      &astl::Orchestrator::ConfigureMetricCollection);
 }
 
 /*** CONFIGURE METRIC GROUPS ***/

@@ -347,9 +347,8 @@ auto Orchestrator::SetTargets(std::vector<std::unique_ptr<ITarget>> new_targets)
   return ASTL_STATUS_SUCCESS;
 }
 
-auto Orchestrator::ConfigureCounterCollection(const ITarget *target, const astl_collection_params_t *collection_params,
-                                              std::span<const astl_counter_handle_t> counters) -> astl_status_code {
-  std::lock_guard                              configure_lock(_configure_mutex);
+auto Orchestrator::ValidateCollectionConfigurationTarget(const ITarget *target, std::string_view operation_name) const
+    -> astl_status_code {
   const std::vector<std::unique_ptr<ITarget>> &targets = _topology_manager->GetTargets();
   auto                                         index   = std::find_if(std::begin(targets), std::end(targets),
                                                                       [target](auto const &owned_target) { return owned_target.get() == target; });
@@ -357,62 +356,54 @@ auto Orchestrator::ConfigureCounterCollection(const ITarget *target, const astl_
     return ASTL_STATUS_INVALID_TARGET_HANDLE;
   }
   if (!_metric_manager) {
-    ASTL_LOG_ERROR("Orchestrator::ConfigureCounterCollection called with null MetricManager");
+    ASTL_LOG_ERROR("{} called with null MetricManager", operation_name);
     return ASTL_STATUS_INTERNAL_ERROR;
   }
   if (!_collector_manager) {
-    ASTL_LOG_ERROR("Orchestrator::ConfigureCounterCollection called with null CollectorManager");
+    ASTL_LOG_ERROR("{} called with null CollectorManager", operation_name);
     return ASTL_STATUS_INTERNAL_ERROR;
   }
 
-  // check for supported metrics
+  return ASTL_STATUS_SUCCESS;
+}
+
+auto Orchestrator::ConfigureCounterCollection(const ITarget *target, const astl_collection_params_t *collection_params,
+                                              std::span<const astl_counter_handle_t> counters,
+                                              CollectionConfigureResetPolicy         reset_policy) -> astl_status_code {
+  std::lock_guard configure_lock(_configure_mutex);
+  const auto      validation_status =
+      ValidateCollectionConfigurationTarget(target, "Orchestrator::ConfigureCounterCollection");
+  if (validation_status != ASTL_STATUS_SUCCESS) {
+    return validation_status;
+  }
+
   auto available_counters_or_error = _metric_manager->GetAvailableCounters(target);
   if (!available_counters_or_error.has_value()) {
     return available_counters_or_error.error();
   }
   const auto available_counters = available_counters_or_error.value();
   for (const auto &counter : counters) {
-    auto counter_index = std::ranges::find_if(
-        available_counters, [counter](auto const available_counter) { return available_counter == counter; });
-    if (counter_index == std::end(available_counters)) {
+    if (std::ranges::find(available_counters, counter) == available_counters.end()) {
       ASTL_LOG_ERROR("Counter is not supported on target");
       return ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET;
     }
   }
-  auto reset_status = ResetOperationIdsForCleanConfigure(target);
+  auto reset_status = ResetOperationIdsForCleanConfigure(target, reset_policy);
   if (reset_status != ASTL_STATUS_SUCCESS) {
     return reset_status;
   }
-  auto operations = _metric_manager->GetCounterRequiredOperations(counters, target);
-  if (!operations) {
-    return IsInternalStatus(operations.error()) ? operations.error() : ASTL_STATUS_INTERNAL_ERROR;
-  }
-  const auto       active_operation_ids = GetSampleOperationIds(operations.value());
-  astl_status_code status =
-      _collector_manager->ConfigureCollectionOnTarget(target, *collection_params, std::move(operations.value()));
-  if (status != ASTL_STATUS_SUCCESS) {
-    ASTL_LOG_ERROR("Failed to configure collection on target: {}", astlStatusString(status));
-    return status;
-  }
-  return CompleteCollectionConfiguration(target, *collection_params, active_operation_ids);
+  return ConfigureCollectionOperations(target, collection_params,
+                                       _metric_manager->GetCounterRequiredOperations(counters, target));
 }
 
 auto Orchestrator::ConfigureMetricCollection(const ITarget *target, const astl_collection_params_t *collection_params,
-                                             std::span<const astl_metric_handle_t> metrics) -> astl_status_code {
-  std::lock_guard                              configure_lock(_configure_mutex);
-  const std::vector<std::unique_ptr<ITarget>> &targets = _topology_manager->GetTargets();
-  auto                                         index   = std::find_if(std::begin(targets), std::end(targets),
-                                                                      [target](auto const &owned_target) { return owned_target.get() == target; });
-  if (index == std::end(targets)) {
-    return ASTL_STATUS_INVALID_TARGET_HANDLE;
-  }
-  if (!_metric_manager) {
-    ASTL_LOG_ERROR("Orchestrator::ConfigureMetricCollection called with null MetricManager");
-    return ASTL_STATUS_INTERNAL_ERROR;
-  }
-  if (!_collector_manager) {
-    ASTL_LOG_ERROR("Orchestrator::ConfigureMetricCollection called with null CollectorManager");
-    return ASTL_STATUS_INTERNAL_ERROR;
+                                             std::span<const astl_metric_handle_t> metrics,
+                                             CollectionConfigureResetPolicy        reset_policy) -> astl_status_code {
+  std::lock_guard configure_lock(_configure_mutex);
+  const auto      validation_status =
+      ValidateCollectionConfigurationTarget(target, "Orchestrator::ConfigureMetricCollection");
+  if (validation_status != ASTL_STATUS_SUCCESS) {
+    return validation_status;
   }
   const auto expected_available_metrics = _metric_manager->GetAvailableMetrics(target);
   if (!expected_available_metrics.has_value()) {
@@ -420,20 +411,23 @@ auto Orchestrator::ConfigureMetricCollection(const ITarget *target, const astl_c
   }
   const auto available_metrics = expected_available_metrics.value();
 
-  // check for supported metrics
   for (const auto &metric : metrics) {
-    auto metric_index = std::find_if(std::begin(available_metrics), std::end(available_metrics),
-                                     [metric](auto const &available_metric) { return available_metric == metric; });
-    if (metric_index == std::end(available_metrics)) {
+    if (std::ranges::find(available_metrics, metric) == available_metrics.end()) {
       ASTL_LOG_ERROR("Metric is not supported on target");
       return ASTL_STATUS_METRIC_NOT_SUPPORTED_ON_TARGET;
     }
   }
-  auto reset_status = ResetOperationIdsForCleanConfigure(target);
+  auto reset_status = ResetOperationIdsForCleanConfigure(target, reset_policy);
   if (reset_status != ASTL_STATUS_SUCCESS) {
     return reset_status;
   }
-  auto operations = _metric_manager->GetRequiredOperations(metrics, target);
+  return ConfigureCollectionOperations(target, collection_params,
+                                       _metric_manager->GetRequiredOperations(metrics, target));
+}
+
+auto Orchestrator::ConfigureCollectionOperations(
+    const ITarget *target, const astl_collection_params_t *collection_params,
+    astl::compat::expected<CollectionOperations, astl_status_code> operations) -> astl_status_code {
   if (!operations) {
     return IsInternalStatus(operations.error()) ? operations.error() : ASTL_STATUS_INTERNAL_ERROR;
   }
@@ -569,13 +563,9 @@ auto Orchestrator::ResetAllCollectionArtifacts() -> astl_status_code {
   return ASTL_STATUS_SUCCESS;
 }
 
-auto Orchestrator::ResetOperationIdsForCleanConfigure(const ITarget *target) -> astl_status_code {
-  if (_clean_configure_reset_pending) {
-    _clean_configure_reset_pending = false;
-    return ASTL_STATUS_SUCCESS;
-  }
-
-  bool should_reset = true;
+auto Orchestrator::ResetOperationIdsForCleanConfigure(const ITarget                 *target,
+                                                      CollectionConfigureResetPolicy reset_policy) -> astl_status_code {
+  bool should_reset = reset_policy == CollectionConfigureResetPolicy::AUTOMATIC;
   {
     std::lock_guard state_lock(_collection_state_mutex);
     for (const auto &[configured_target, state] : _target_collection_states) {
@@ -593,9 +583,7 @@ auto Orchestrator::ResetOperationIdsForCleanConfigure(const ITarget *target) -> 
     return ASTL_STATUS_SUCCESS;
   }
 
-  const auto reset_status        = ResetCollectionStateForCleanConfigureLocked();
-  _clean_configure_reset_pending = false;
-  return reset_status;
+  return ResetCollectionStateForCleanConfigureLocked();
 }
 
 auto Orchestrator::ResetCollectionStateForCleanConfigure() -> astl_status_code {
@@ -611,9 +599,7 @@ auto Orchestrator::ResetCollectionStateForCleanConfigure() -> astl_status_code {
     }
   }
 
-  const auto reset_status        = ResetCollectionStateForCleanConfigureLocked();
-  _clean_configure_reset_pending = reset_status == ASTL_STATUS_SUCCESS;
-  return reset_status;
+  return ResetCollectionStateForCleanConfigureLocked();
 }
 
 auto Orchestrator::ResetCollectionStateForCleanConfigureLocked() -> astl_status_code {

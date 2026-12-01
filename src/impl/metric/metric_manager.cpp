@@ -303,7 +303,7 @@ auto MetricManager::GetCounterOnTarget(astl_counter_handle_t counter_handle, con
   }
   auto target_iter = counter_details->target_to_counter_map.find(target);
   if (target_iter == counter_details->target_to_counter_map.end()) {
-    ASTL_LOG_ERROR("GetCounterOnTarget: Target '{:#010x}' not found for counter handle '{:#010x}'",
+    ASTL_LOG_DEBUG("GetCounterOnTarget: Target '{:#010x}' not found for counter handle '{:#010x}'",
                    reinterpret_cast<intptr_t>(target), reinterpret_cast<intptr_t>(counter_handle));
     return astl::compat::unexpected{ASTL_STATUS_COUNTER_NOT_SUPPORTED_ON_TARGET};
   }
