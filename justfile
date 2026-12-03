@@ -325,6 +325,10 @@ go-test preset='debug':
     cd Go
     go test ./...
 
+# Compare Python package versions using the active Python environment.
+_python-versions-match expected actual:
+    @python -c 'import sys; from packaging.version import Version; sys.exit(Version(sys.argv[1]) != Version(sys.argv[2]))' {{quote(expected)}} {{quote(actual)}}
+
 # Build a wheel and smoke test import & version in a clean isolated environment
 python-wheel-smoke preset='debug':
     #!/usr/bin/env bash
@@ -344,12 +348,12 @@ python-wheel-smoke preset='debug':
     $PYBIN -m venv .wheel-smoke-venv
     source .wheel-smoke-venv/bin/activate
     python -m pip install --upgrade pip > /dev/null
-    python -m pip install "$WHEEL" > /dev/null
+    python -m pip install "$WHEEL" packaging > /dev/null
     EXPECTED=$(grep -v '^#' VERSION.md | head -n1 | tr -d '\r' | sed 's/[[:space:]]*$//')
     ACTUAL=$(python -c 'import astl; print(astl.__version__)')
     echo "[wheel-smoke] astl.__version__ = ${ACTUAL}"
     echo "[wheel-smoke] expected version  = ${EXPECTED}"
-    if [ -n "${EXPECTED}" ] && [ "${ACTUAL}" != "${EXPECTED}" ]; then
+    if [ -n "${EXPECTED}" ] && ! just --quiet _python-versions-match "${EXPECTED}" "${ACTUAL}"; then
         echo "[wheel-smoke][FAIL] Version drift: ${ACTUAL} != ${EXPECTED}" >&2
         exit 2
     fi
@@ -399,11 +403,11 @@ full-ci preset='debug':
     python -m venv .wheel-smoke-venv
     source .wheel-smoke-venv/bin/activate
     python -m pip install --upgrade pip >/dev/null
-    python -m pip install "$WHEEL" >/dev/null
+    python -m pip install "$WHEEL" packaging >/dev/null
     EXPECTED=$(grep -v '^#' VERSION.md | head -n1 | tr -d '\r' | sed 's/[[:space:]]*$//')
     ACTUAL=$(python -c 'import astl; print(astl.__version__)')
     echo "[full-ci] astl.__version__=${ACTUAL} expected=${EXPECTED}"
-    if [ -n "${EXPECTED}" ] && [ "${ACTUAL}" != "${EXPECTED}" ]; then
+    if [ -n "${EXPECTED}" ] && ! just --quiet _python-versions-match "${EXPECTED}" "${ACTUAL}"; then
         echo "[full-ci][FAIL] Version drift: ${ACTUAL} != ${EXPECTED}" >&2
         exit 2
     fi
@@ -535,12 +539,12 @@ python-package-and-benchmark:
     python -m pip install --upgrade pip >/dev/null
     # Record import timing start (simple form to keep just parser happy)
     IMPORT_BEGIN=$(python -c 'import time; print(time.perf_counter())')
-    python -m pip install "$WHEEL" >/dev/null
+    python -m pip install "$WHEEL" packaging >/dev/null
     python -c 'import astl' >/dev/null 2>&1 || true
     IMPORT_END=$(python -c 'import time; print(time.perf_counter())')
     VERSION_EXPECTED=$(grep -v '^#' VERSION.md | head -n1 | tr -d '\r' | sed 's/[[:space:]]*$//')
     VERSION_ACTUAL=$(python -c 'import astl; print(astl.__version__)')
-    if [ -n "$VERSION_EXPECTED" ] && [ "$VERSION_EXPECTED" != "$VERSION_ACTUAL" ]; then
+    if [ -n "$VERSION_EXPECTED" ] && ! just --quiet _python-versions-match "$VERSION_EXPECTED" "$VERSION_ACTUAL"; then
         echo "[python-package-and-benchmark][ERROR] Version mismatch expected=$VERSION_EXPECTED actual=$VERSION_ACTUAL" >&2
         exit 7
     fi
