@@ -735,6 +735,12 @@ class te_parser {
 #ifdef TE_UINT64
     return val != 0 && val != te_nan;
 #else
+#  if defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L
+    // std::isfinite is not required to support constant evaluation until C++23.
+    if (std::is_constant_evaluated()) {
+      return val != 0 && val >= std::numeric_limits<te_type>::lowest() && val <= (std::numeric_limits<te_type>::max)();
+    }
+#  endif
     return std::isfinite(val) ? static_cast<bool>(val) : false;
 #endif
   }

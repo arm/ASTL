@@ -11,6 +11,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 set(UNIT_TEST_SRCS
     cxx_compat_utests.cpp
+    tinyexpr_bool_utests.cpp
     windows_pdh_collector_utests.cpp
     numa_utests.cpp
     api_layout_utests.cpp

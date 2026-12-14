@@ -14,13 +14,12 @@
 #include <thread>
 
 #include "astl_cxx_compat.hpp"
-
-// Enable native extensions for OS-level thread priority
-#define BS_THREAD_POOL_NATIVE_EXTENSIONS
-#include "BS_thread_pool.hpp"  // BS::thread_pool, BS::this_thread, BS::os_thread_priority
-#undef BS_THREAD_POOL_NATIVE_EXTENSIONS
 #include "collector/collection_configuration.hpp"
 #include "collector/i_collector.hpp"
+
+// Enable native extensions for OS-level thread priority where supported by the thread pool.
+#define BS_THREAD_POOL_NATIVE_EXTENSIONS
+#include "BS_thread_pool.hpp"  // BS::thread_pool, BS::this_thread, BS::os_thread_priority
 
 namespace astl {
 
@@ -37,8 +36,10 @@ class PeriodicSampler {
         _cancel{false},
         _paused{false},
         _pool{1, [](std::size_t /*idx*/) {
+#ifdef BS_THREAD_POOL_NATIVE_EXTENSIONS
                 bool result = BS::this_thread::set_os_thread_priority(BS::os_thread_priority::highest);
                 ASTL_LOG_DEBUG("Setting thread priority for periodic sampler {}", +result ? "succeeded" : "failed");
+#endif
               }} {
     // Kick off the long-running loop as a detached task:
     _pool.detach_task([this] { Loop(); });
@@ -76,6 +77,8 @@ class PeriodicSampler {
   std::atomic<bool>               _cancel, _paused;
   BS::thread_pool<BS::tp::none>   _pool;
 };
+
+#undef BS_THREAD_POOL_NATIVE_EXTENSIONS
 
 template <typename CollectorT>
 auto StartPeriodicSamplerForCollector(CollectorT* collector, CollectionConfiguration const& configuration,

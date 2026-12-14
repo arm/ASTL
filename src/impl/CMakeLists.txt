@@ -227,6 +227,16 @@ set(PROTO_FILES
 set(GEN_DIR "${CMAKE_BINARY_DIR}/src/impl/gen")
 file(MAKE_DIRECTORY "${GEN_DIR}")
 
+# Use the configured host protoc when cross-compiling with protobuf's config package. CMake's FindProtobuf module
+# already uses this variable for its imported protoc target, and older module versions do not recognize the PROTOC_EXE
+# argument.
+set(_astl_protoc_arguments)
+if(CMAKE_CROSSCOMPILING
+   AND Protobuf_PROTOC_EXECUTABLE
+   AND Protobuf_CONFIG)
+  list(APPEND _astl_protoc_arguments PROTOC_EXE "${Protobuf_PROTOC_EXECUTABLE}")
+endif()
+
 # Generate .pb.cc and .pb.h
 # cmake-format: off
 protobuf_generate(
@@ -237,7 +247,8 @@ protobuf_generate(
   PROTOC_OUT_DIR
   "${GEN_DIR}"
   PROTOS
-  ${PROTO_FILES})
+  ${PROTO_FILES}
+  ${_astl_protoc_arguments})
 # cmake-format: on
 
 # Separate target to just run protoc
