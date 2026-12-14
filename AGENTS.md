@@ -51,6 +51,20 @@ Prefer targeted runs while iterating, then finish with `just test debug`. Native
 
 Recent history uses concise, imperative subjects with issue tags, for example `[ASTL-314] Add read-immediate collection support` or `[NO-JIRA] Add pre-commit hook to auto-format code`. Follow that format and keep unrelated changes out of the same commit.
 
+- Check open PRs for feature overlap during planning and again before submitting a PR. Inspect relevant diffs.
+  Reuse or build on work under review wherever possible to avoid duplicate implementations.
+- Start large changes with a design review PR before implementation. For example, use
+  `doc/design/workload/README.md` for a proposal about workload-aware metrics. Typically, link a Jira ticket that
+  identifies the requirements, scope, and impact on users. Aim for roughly 80% adherence to ASD-STE100
+  (Simplified Technical English) in the design document. Use short sentences and consistent terms.
+- Keep each PR focused and easy to review. Treat 2,500 changed lines (additions plus deletions) as a flexible
+  threshold. Look for ways to divide large changes into GitHub stacked PRs. Give each PR one reviewable change
+  and base each dependent PR on the branch it builds on.
+- Each PR's commits are squashed into one commit when it merges into `main`. Write meaningful commit messages
+  during development to help reviewers. Summarize the full PR in the squash commit message, which is the message
+  preserved on `main`. To preserve individual changes as separate commits on `main`, use a GitHub stack with
+  one PR per change.
+
 When opening a PR, use `.github/PULL_REQUEST_TEMPLATE.md` and complete all applicable sections. In particular, select exactly one option under **Public API declaration** so the API and user-flow impact is explicit. Describe the behavior change and list validation performed (`ctest`, `just python-pytest`, `just go-test debug`, etc.). Include logs or screenshots only when they clarify docs, tooling, or user-facing output.
 
 AI agents must never tick the PR template checkbox "I have performed a self-review of my own code". Leave it unchecked for a human to complete.

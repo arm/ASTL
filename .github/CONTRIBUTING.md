@@ -20,7 +20,7 @@ There are multiple ways you can contribute to this project:
 
 2. **Open a Pull Request**: Contributions are welcome, whether you're fixing a bug, adding a new feature, or improving
    documentation. You can submit a pull request to our
-   [GitHub repository](https://github.com/Arm-Debug/ATL/pulls) to:
+   [GitHub repository](https://github.com/Arm-Debug/ASTL/pulls) to:
    - Provide a bug fix
    - Add new features or enhancements
    - Improve or expand existing documentation
@@ -39,8 +39,25 @@ Please attempt to avoid filing duplicates of open or closed items when possible.
 
 ### Open a Pull Request
 
-We encourage contributions of all sizes, but please keep each contribution focused and independent. We prefer smaller,
-more manageable pull requests, which makes it easier for us to review, provide feedback, and merge changes quickly.
+Check the [open pull requests](https://github.com/Arm-Debug/ASTL/pulls) when you plan a change and again before
+you submit it. Look for PRs that address the same feature or part of it. If you find overlap, coordinate with the
+author and reuse or build on the work under review to avoid implementing it twice.
+
+For a large change, open a design review PR before you start implementation. For example, a design for workload-aware
+metrics could go in `doc/design/workload/README.md`. Use the PR to discuss how the feature should work. Link the
+design PR to a Jira ticket in most cases. The ticket should state the requirements, the scope, and how the change
+will affect users. Write the design in short sentences and use consistent terms. Aim for roughly 80% adherence to
+ASD-STE100 (Simplified Technical English) so readers from different backgrounds can follow it.
+
+Keep each PR focused on one change that a reviewer can understand on its own. Use 2,500 changed lines (additions
+plus deletions) as a flexible threshold. When a change is large, look for ways to split it into a stack of GitHub PRs.
+For example, put a shared interface in the first PR and base the PR that uses it on that branch. Reviewers can then
+review each step separately.
+
+When a PR merges into `main`, its commits are squashed into one commit. Write meaningful commit messages as you
+work to help reviewers follow the change. The squash commit message is the one that stays in the history of
+`main`, so use it to summarize the whole PR. If you want individual changes to appear as separate commits on
+`main`, give each change its own PR in a GitHub stack. Each merged PR contributes one squash commit.
 
 #### Contribution Process
 
