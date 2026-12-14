@@ -8,7 +8,9 @@
 #include "astl/astl_errors.h"
 #include "astl/astl_telemetry.h"
 #include "config/astl_configuration.hpp"
+#include "orchestrator/orchestrator.hpp"
 
-[[nodiscard]] auto BuildOrchestrator(const astl::AstlConfiguration& configuration) -> astl_status_code;
+[[nodiscard]] auto BuildOrchestrator(const astl::AstlConfiguration& configuration)
+    -> astl::compat::expected<std::unique_ptr<astl::Orchestrator>, astl_status_code>;
 
 #endif  // ORCHESTRATOR_BUILDER_HPP_

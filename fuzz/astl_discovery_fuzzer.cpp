@@ -37,6 +37,7 @@ constexpr std::string_view kDiscoveryProfile = ASTL_FUZZ_DISCOVERY_PROFILE;
 constexpr std::string_view kDiscoveryProfile = "input";
 #endif
 
+constexpr uint8_t  kFirstUninitializedInput  = 0xF0U;
 constexpr size_t   kMaxOperations            = 32;
 constexpr size_t   kMaxItems                 = 256;
 constexpr uint32_t kBitsPerByte              = 8;
@@ -72,7 +73,7 @@ enum class Operation : uint8_t {
 
 class ByteCursor {
  public:
-  ByteCursor(const uint8_t* data, size_t size) : data_{data, size} {}
+  explicit ByteCursor(std::span<const uint8_t> data) : data_(data) {}
 
   auto Take() -> uint8_t { return offset_ < data_.size() ? data_[offset_++] : 0; }
 
@@ -1077,8 +1078,6 @@ class DiscoveryFixture {
     }
     Require(astl::SetEnvVar(astl::EnvVar::ASTL_CONFIG_DIR, (executable.parent_path() / "config").string()));
     Require(astl::SetEnvVar(astl::EnvVar::ASTL_PROCFS_ROOT, procfs_.RootPath().string()));
-    Require(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "sysfs"));
-    Require(astl::SetEnvVar(astl::EnvVar::ASTL_LOG_CONSOLE, "off"));
   }
 
   ~DiscoveryFixture() {
@@ -1166,13 +1165,12 @@ class DiscoveryFixture {
   DiscoveryFixture& operator=(DiscoveryFixture&&)      = delete;
 
  private:
-  static auto BuildProfile(std::string_view collectors) -> std::unique_ptr<astl::Orchestrator> {
-    Require(astl::SetEnvVar(astl::EnvVar::ASTL_COLLECTORS, std::string{collectors}));
-    astl::Orchestrator::ResetInstance();
-    const auto orchestrator = astl::Orchestrator::GetInstance();
-    if (!orchestrator) {
-      Fail();
-    }
+  static auto BuildProfile(const char* collectors) -> std::unique_ptr<astl::Orchestrator> {
+    astl_initialize_params_t init{};
+    init.size = sizeof(init);
+    Require(astl::SetEnvVar(astl::EnvVar::ASTL_COLLECTORS, collectors));
+    Require(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "sysfs"));
+    Require(astlInitialize(&init));
     auto profile = astl::Orchestrator::SwapInstanceForTest(nullptr);
     if (!profile) {
       Fail();
@@ -1291,11 +1289,20 @@ auto RunOperation(Operation operation, ByteCursor& input, const TopologySnapshot
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   // libFuzzer probes the empty input before loading the seed corpus. It carries no profile or operation bytes, so it
   // is not a meaningful discovery scenario.
-  if (size == 0U) {
+  const std::span<const uint8_t> bytes{data, size};
+  if (bytes.empty()) {
     return 0;
   }
 
-  ByteCursor       input{data, size};
+  if (bytes.front() >= kFirstUninitializedInput) {
+    uint32_t count = 0;
+    ASTL_INIT_STRUCT(astl_get_target_count_params_t, query, .flags = 0, .target_count = &count);
+    if (astlGetTargetCount(&query) != ASTL_STATUS_NOT_INITIALIZED) {
+      Fail();
+    }
+    return 0;
+  }
+  ByteCursor       input{bytes};
   IterationFixture fixture{SelectMixedProfile(input)};
   const auto       topology = CaptureTopology();
 

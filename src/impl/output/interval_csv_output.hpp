@@ -8,7 +8,7 @@
  *
  * Deferred Emission:
  *  - Similar to Perfetto output: only produced at StopCollection when
- *    ASTL_OUTPUT_INTERVAL_CSV env var is set to a path. Lifetime is a single write.
+ *    ASTL_OUTPUT_INTERVAL_CSV supplied a path at initialization. Lifetime is a single write.
  *
  * Format (per-metric interval sections):
  *  For each metric/target pair encountered:
@@ -39,7 +39,7 @@ namespace astl {
  *  @brief Emits processed interval samples in a per-metric CSV format.
  *  @details Usage is deferred: file opens on construction but rows are only
  *           written once via WriteProcessedSamples (called from orchestrator
- *           stop path when ASTL_OUTPUT_INTERVAL_CSV is set). Each metric-target
+ *           stop path when an interval CSV was requested). Each metric-target
  *           section has an info row (`metric on target`), a header row
  *           (`timestamp_us,value`), then sample rows. Sections are ordered by
  *           metric then target; blank line separates sections. Empty set

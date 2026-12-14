@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Stub file for mypy type checking (minimal surface)
+from enum import IntEnum
 from typing import List, Tuple, Any
 
 class ASTLError(Exception): ...
@@ -78,8 +79,22 @@ class Status:
     NO_DATA_COLLECTED: int
     NO_NEW_SAMPLE: int
     SAMPLE_DROPPED: int
+    NOT_INITIALIZED: int
 
 # Functions
+
+class LogLevel(IntEnum):
+    UNKNOWN = -1
+    OFF = 0
+    TRACE = 1
+    DEBUG = 2
+    INFO = 3
+    WARN = 4
+    ERROR = 5
+    CRITICAL = 6
+    DEFAULT = 7
+
+def initialize(*, temp_dir: str = "", output_dir: str = "", log_level: LogLevel = LogLevel.OFF, log_name: str = "", log_console: bool = False) -> None: ...
 
 def get_system_info() -> dict[str, str | int | bool | dict[str, int | str] | None]: ...
 

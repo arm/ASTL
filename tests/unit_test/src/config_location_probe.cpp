@@ -13,10 +13,10 @@ int main(int argc, char** argv) {
   if (argc == 3) {
     std::filesystem::current_path(std::span(argv, static_cast<std::size_t>(argc))[2]);
   }
-  uint32_t                             count = 0;
-  const astl_get_target_count_params_t params{sizeof(params), 0, &count};
+  astl_initialize_params_t params{};
+  params.size         = sizeof(params);
   const auto expected = std::string_view(std::span(argv, static_cast<std::size_t>(argc))[1]) == "bad"
                             ? ASTL_STATUS_BAD_CONFIGURATION
                             : ASTL_STATUS_SUCCESS;
-  return astlGetTargetCount(&params) == expected ? 0 : 1;
+  return astlInitialize(&params) == expected ? 0 : 1;
 }

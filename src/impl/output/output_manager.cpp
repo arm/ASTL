@@ -56,9 +56,9 @@ auto OutputManager::EnsurePerfettoOutput() -> astl_status_code {
     return ASTL_STATUS_SUCCESS;
   }
 
-  std::string perfetto_path = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_PERFETTO);
+  std::string perfetto_path = astl::RuntimeOptions().OutputPath(astl::RuntimeOptions().perfetto_path);
   if (perfetto_path.empty()) {
-    ASTL_LOG_ERROR("Perfetto output requested but ASTL_OUTPUT_PERFETTO is not set or empty");
+    ASTL_LOG_ERROR("Perfetto output requested without an ASTL_OUTPUT_PERFETTO path at initialization");
     return ASTL_STATUS_BAD_ARGUMENT;
   }
   try {
@@ -78,10 +78,9 @@ auto OutputManager::EnsureIntervalCsvOutput() -> astl_status_code {
   if (_interval_csv_output && _interval_csv_output->Ready()) {
     return ASTL_STATUS_SUCCESS;
   }
-  // TODO(ASTL-208): centralize env var keys as constexprs to avoid duplication.
-  std::string csv_path = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV);
+  std::string csv_path = astl::RuntimeOptions().OutputPath(astl::RuntimeOptions().interval_csv_path);
   if (csv_path.empty()) {
-    ASTL_LOG_ERROR("Interval CSV output requested but ASTL_OUTPUT_INTERVAL_CSV is not set or empty");
+    ASTL_LOG_ERROR("Interval CSV output requested without an ASTL_OUTPUT_INTERVAL_CSV path at initialization");
     return ASTL_STATUS_BAD_ARGUMENT;
   }
   try {

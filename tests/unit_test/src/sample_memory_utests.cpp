@@ -60,9 +60,9 @@ auto CheckCollectionMemory(bool residency) -> void {
   if (!ReadResidentKiB()) {
     SKIP("Current process RSS is unavailable from /proc/self/smaps_rollup");
   }
-  EnvVarGuard raw_logging{astl::EnvVar::ASTL_LOG_RAW_SAMPLES};
-  (void)astl::UnsetEnvVar(astl::EnvVar::ASTL_LOG_RAW_SAMPLES);
-  EnvVarGuard log_level{astl::EnvVar::ASTL_LOG_LEVEL, "off"};
+  ScopedOption raw_logging{astl::RuntimeOptions().log_raw_samples};
+  astl::RuntimeOptions().log_raw_samples = {};
+  ScopedOption log_level{astl::RuntimeOptions().log_level, ASTL_LOG_LEVEL_OFF};
   using trompeloeil::_;
 
   auto              target_uptr = std::make_unique<MockTarget>();

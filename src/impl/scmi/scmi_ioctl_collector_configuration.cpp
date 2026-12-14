@@ -68,7 +68,7 @@ auto ScmiIoctlCollector::ConfigureCollection(CollectionConfiguration&& configura
     RollbackConfigurationState("ConfigureCollection replacement");
   }
 
-  _use_software_clock_timestamps = IsEnvVarSet(EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS);
+  _use_software_clock_timestamps = astl::RuntimeOptions().scmi_software_timestamps;
   ASTL_LOG_INFO("ScmiIoctlCollector: use_software_clock_timestamps={}", _use_software_clock_timestamps);
 
   auto result = ProbeCapabilities();

@@ -217,14 +217,11 @@ fusermount -u ~/tmp/fuse/arm_telemetry
 
 ## Environment Variables Reference
 
-| Variable                      | Description                                              | Default Value                     |
-| ----------------------------- | -------------------------------------------------------- | --------------------------------- |
-| `ASTL_MOCKSCMI_CSV_FILE_PATH` | Path to CSV file containing thermal simulation data      | `./SoC_Throttling_Simulation.csv` |
-| `ASTL_LOG_LEVEL`              | ASTL library log level (trace, debug, info, warn, error) | info                              |
-| `ASTL_LOG_NAME`               | Custom log file name                                     | (console output)                  |
-| `ASTL_LOG_CONSOLE`            | Enable console logging (true/false)                      | true                              |
+| Variable                      | Description                                         | Default Value                     |
+| ----------------------------- | --------------------------------------------------- | --------------------------------- |
+| `ASTL_MOCKSCMI_CSV_FILE_PATH` | Path to CSV file containing thermal simulation data | `./SoC_Throttling_Simulation.csv` |
 
-The `ASTL_LOG_*` environment variables are defined in [`utils/astl_logger.hpp`]. The ASTL logging system utilizes the spdlog library for high-performance, asynchronous logging capabilities.
+ASTL clients configure logging with the `log_level`, `log_name`, and `log_console` options of `astlInitialize`.
 
 While the demo is running, you can monitor the mock telemetry in another terminal:
 

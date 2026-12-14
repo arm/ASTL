@@ -87,6 +87,42 @@ extern "C" {
     }                        \
   } while (0)
 
+/** Minimum severity for runtime logging. Zero-initialized options disable logging. */
+typedef enum _astl_log_level_t {
+  ASTL_LOG_LEVEL_UNKNOWN  = -1, /**< Unknown severity. Invalid as an initialization option. */
+  ASTL_LOG_LEVEL_OFF      = 0,
+  ASTL_LOG_LEVEL_TRACE    = 1,
+  ASTL_LOG_LEVEL_DEBUG    = 2,
+  ASTL_LOG_LEVEL_INFO     = 3,
+  ASTL_LOG_LEVEL_WARN     = 4,
+  ASTL_LOG_LEVEL_ERROR    = 5,
+  ASTL_LOG_LEVEL_CRITICAL = 6,
+  ASTL_LOG_LEVEL_DEFAULT  = 7, /**< Use the library default threshold (warning). */
+} astl_log_level_t;
+
+/** Options are copied during initialization. Each of temp_dir, output_dir, and log_name must be NULL or point to a
+ * NUL-terminated string that remains readable until astlInitialize returns. NULL and empty strings select the defaults.
+ * Extend this public structure by appending members. Preserve all published members and their order.
+ */
+typedef struct astl_initialize_params_t {
+  size_t      size;
+  uint32_t    flags;      /**< Reserved, must be zero. */
+  const char* temp_dir;   /**< Existing parent directory for per-runtime scratch files. Empty uses the system temporary
+                             directory. */
+  const char* output_dir; /**< Base directory for relative output and log paths. Empty uses the working directory. */
+  astl_log_level_t log_level;   /**< Minimum severity. Defaults to ASTL_LOG_LEVEL_OFF. */
+  const char*      log_name;    /**< Log filename. Empty defaults to astl.log. */
+  bool             log_console; /**< Also write enabled log messages to the console. */
+} astl_initialize_params_t;
+
+/** Initialize the process-wide telemetry runtime for discovery. NULL selects default struct options.
+ * Each successful call captures ASTL_COLLECTORS, ASTL_SCMI_INTERFACE, ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS,
+ * ASTL_LOG_SOURCE_LOC, ASTL_OUTPUT_PERFETTO, ASTL_OUTPUT_INTERVAL_CSV and ASTL_LOG_RAW_SAMPLES.
+ * Call before telemetry operations. A successful replacement invalidates previous handles and results.
+ * Active or paused collections must be stopped first. Version and status queries are available at any time.
+ */
+ASTL_API astl_status_code astlInitialize(const astl_initialize_params_t* params) ASTL_API_NOEXCEPT;
+
 /***********************************************************************************
  **********************            SYSTEM PROPERTIES         ************************
  **********************************************************************************/

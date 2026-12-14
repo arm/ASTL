@@ -16,34 +16,9 @@
 namespace astl {
 namespace ConfigurationManager {
 
-namespace fs = std::filesystem;
-
-namespace {
-auto GetOverrideMutex() -> std::mutex& {
-  static std::mutex override_mtx;
-  return override_mtx;
-}
-
-auto GetLoadFilePathOverrideStorage() -> astl::compat::optional<fs::path>& {
-  static astl::compat::optional<fs::path> load_file_path_override;
-  return load_file_path_override;
-}
-
-}  // namespace
-
 auto GetConfiguration() -> astl::compat::expected<AstlConfiguration, astl_status_code> {
   return AstlConfiguration::CreateConfiguration();
 };
-
-auto SetLoadFilePathOverride(const astl::compat::optional<fs::path>& load_file_path) -> void {
-  std::scoped_lock lock{GetOverrideMutex()};
-  GetLoadFilePathOverrideStorage() = load_file_path;
-}
-
-auto GetLoadFilePathOverride() -> astl::compat::optional<fs::path> {
-  std::scoped_lock lock{GetOverrideMutex()};
-  return GetLoadFilePathOverrideStorage();
-}
 
 }  // namespace ConfigurationManager
 

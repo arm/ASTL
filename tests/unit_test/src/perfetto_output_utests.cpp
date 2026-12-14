@@ -675,7 +675,7 @@ TEST_CASE("PerfettoOutput deferred emission via Orchestrator StopCollection", "[
   // Arrange: set environment variable to a temp file path and ensure it does not yet exist.
   TempFileGuard   tmp_guard{"astl_perfetto_deferred.json"};
   const auto&     perfetto_path = tmp_guard.path;
-  EnvVarGuard     perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, perfetto_path.string()};
+  ScopedOption    perfetto_guard{astl::RuntimeOptions().perfetto_path, perfetto_path.string()};
   std::error_code remove_error_code;
   std::filesystem::remove(perfetto_path, remove_error_code);
   // Guarantee clean start.
@@ -746,7 +746,7 @@ TEST_CASE("PerfettoOutput deferred emission via Orchestrator StopCollection", "[
 TEST_CASE("PerfettoOutput deferred emission empty map", "[perfetto_output]") {  // NOLINT
   TempFileGuard   tmp_guard{"astl_perfetto_empty_deferred.json"};
   const auto&     perfetto_path = tmp_guard.path;
-  EnvVarGuard     perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, perfetto_path.string()};
+  ScopedOption    perfetto_guard{astl::RuntimeOptions().perfetto_path, perfetto_path.string()};
   std::error_code remove_error_code;
   std::filesystem::remove(perfetto_path, remove_error_code);
   REQUIRE_FALSE(std::filesystem::exists(perfetto_path));
@@ -803,7 +803,7 @@ TEST_CASE("PerfettoOutput deferred emission env var unset", "[perfetto_output]")
   std::filesystem::remove(perfetto_path, remove_error_code);
   REQUIRE_FALSE(std::filesystem::exists(perfetto_path));
   // Explicitly ensure variable not set (ignore errors).
-  EnvVarGuard perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, ""};
+  ScopedOption perfetto_guard{astl::RuntimeOptions().perfetto_path, ""};
 
   auto                                        topology_manager = std::make_unique<MockTopologyManager>();
   auto                                        concrete_target  = std::make_unique<TestTargetBase>("UnsetEnvT");

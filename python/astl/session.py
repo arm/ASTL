@@ -10,7 +10,6 @@ or more immediate polls inside a ``with`` block. It intentionally aims to be
 unopinionated and light—power users can directly call the lower level APIs.
 
 Responsibilities handled:
-    * Optional library initialization (``auto_initialize=True``).
     * Configuration of counters / metrics with an IMMEDIATE collection mode.
     * Best-effort lifecycle management: ``start_collection`` on enter and
         ``stop_collection`` on exit. Recoverable configuration-state failures are
@@ -25,10 +24,11 @@ Responsibilities handled:
 
 Usage example::
 
-        from astl import Session, get_targets, get_counters
+        from astl import Session, get_targets, get_counters, initialize
+        initialize()
         t = get_targets()[0]
         counters = get_counters(t)[:2]
-        with Session(target=t, counters=counters, interval_us=1000, auto_initialize=True) as sess:
+        with Session(target=t, counters=counters, interval_us=1000) as sess:
                 snap = sess.poll_once()
                 print(snap["counters"])  # mapping name -> samples list
 
@@ -64,7 +64,6 @@ class Session:
     counters: Sequence[Any] = ()  # element objects expose .name attribute
     metrics: Sequence[Any] = ()   # element objects expose .name attribute
     interval_us: int = 0
-    auto_initialize: bool = False
     _configured: bool = field(default=False, init=False)
 
     def _configure(self):
@@ -83,11 +82,6 @@ class Session:
         self._configured = True
 
     def __enter__(self):
-        if self.auto_initialize:
-            try:
-                initialize(None)
-            except Exception:
-                pass
         self._configure()
         try:
             start_collection(self.target)

@@ -797,7 +797,7 @@ TEST_CASE("Orchestrator::LoadFromFile short-circuits when instance already exist
   const fs::path bogus_file = fs::temp_directory_path() / "already_initialized.astl";
   const fs::path cache_dir  = fs::temp_directory_path() / "already_initialized_cache";
 
-  REQUIRE(astl::Orchestrator::LoadFromFile(bogus_file, cache_dir) == ASTL_STATUS_SUCCESS);
+  REQUIRE(astl::Orchestrator::LoadFromFile(bogus_file, cache_dir) != ASTL_STATUS_SUCCESS);
 }
 
 TEST_CASE("Orchestrator-SinkRawSamples empty span no-op", "[Orchestrator]") {
@@ -1069,8 +1069,8 @@ TEST_CASE("Orchestrator-StopCollection INTERVAL_CSV only emission", "[Orchestrat
   using trompeloeil::_;
   auto          path = std::filesystem::temp_directory_path() / "orch_intervalcsv_only.csv";
   TempFileGuard interval_csv_guard(path);
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, ""};
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, path.string()};
+  ScopedOption  perfetto_guard{astl::RuntimeOptions().perfetto_path, ""};
+  ScopedOption  interval_guard{astl::RuntimeOptions().interval_csv_path, path.string()};
 
   auto collector_manager = std::make_unique<MockCollectorManager>();
   ALLOW_CALL(*collector_manager, RegisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
@@ -1113,8 +1113,8 @@ TEST_CASE("Orchestrator-StopCollection PERFETTO only emission", "[Orchestrator][
   using trompeloeil::_;
   auto          path = std::filesystem::temp_directory_path() / "orch_perfetto_only.json";
   TempFileGuard perfetto_file_guard(path);
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, ""};
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, path.string()};
+  ScopedOption  interval_guard{astl::RuntimeOptions().interval_csv_path, ""};
+  ScopedOption  perfetto_guard{astl::RuntimeOptions().perfetto_path, path.string()};
 
   auto collector_manager = std::make_unique<MockCollectorManager>();
   ALLOW_CALL(*collector_manager, RegisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
@@ -1159,8 +1159,8 @@ TEST_CASE("Orchestrator-StopCollection dual PERFETTO+INTERVAL_CSV ordered emissi
   auto          csv_path  = std::filesystem::temp_directory_path() / "orch_both_intervalcsv.csv";
   TempFileGuard perfetto_file_guard(perf_path);
   TempFileGuard interval_csv_file_guard(csv_path);
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, perf_path.string()};
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, csv_path.string()};
+  ScopedOption  perfetto_guard{astl::RuntimeOptions().perfetto_path, perf_path.string()};
+  ScopedOption  interval_guard{astl::RuntimeOptions().interval_csv_path, csv_path.string()};
 
   trompeloeil::sequence seq;  // enforce ordering
 
@@ -1209,8 +1209,8 @@ TEST_CASE("Orchestrator-StopCollection INTERVAL_CSV idempotent emission", "[Orch
   using trompeloeil::_;
   auto          csv_path = std::filesystem::temp_directory_path() / "orch_intervalcsv_idempotent.csv";
   TempFileGuard interval_csv_file_guard(csv_path);
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, ""};
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, csv_path.string()};
+  ScopedOption  perfetto_guard{astl::RuntimeOptions().perfetto_path, ""};
+  ScopedOption  interval_guard{astl::RuntimeOptions().interval_csv_path, csv_path.string()};
 
   auto collector_manager = std::make_unique<MockCollectorManager>();
   ALLOW_CALL(*collector_manager, RegisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
@@ -1254,8 +1254,8 @@ TEST_CASE("Orchestrator-StopCollection PERFETTO emission is synchronized across 
           "[Orchestrator][outputs][threading]") {
   auto          path = std::filesystem::temp_directory_path() / "orch_perfetto_concurrent.json";
   TempFileGuard perfetto_file_guard(path);
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, ""};
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, path.string()};
+  ScopedOption  interval_guard{astl::RuntimeOptions().interval_csv_path, ""};
+  ScopedOption  perfetto_guard{astl::RuntimeOptions().perfetto_path, path.string()};
 
   auto collector_manager = std::make_unique<MockCollectorManager>();
   ALLOW_CALL(*collector_manager, RegisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
@@ -1329,8 +1329,8 @@ TEST_CASE("Orchestrator-StopCollection PERFETTO emission is synchronized across 
 
 TEST_CASE("Orchestrator-FullLifecyclePositive", "[Orchestrator][lifecycle]") {
   // Clear output env vars so that emission tests that ran before us don't pollute this test.
-  (void)astl::SetEnvVar(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, "");
-  (void)astl::SetEnvVar(astl::EnvVar::ASTL_OUTPUT_PERFETTO, "");
+  astl::RuntimeOptions().interval_csv_path = "";
+  astl::RuntimeOptions().perfetto_path     = "";
 
   using State            = astl::Orchestrator::TargetCollectionState;
   auto topology_manager  = std::make_unique<MockTopologyManager>();
@@ -1437,12 +1437,12 @@ TEST_CASE("Orchestrator-ConfigureCounterCollection transitions target to configu
           "[Orchestrator][lifecycle]") {
   using State = astl::Orchestrator::TargetCollectionState;
   // Suppress output-emission paths so StopCollection does not invoke un-mocked OutputManager methods.
-  EnvVarGuard perfetto_guard(astl::EnvVar::ASTL_OUTPUT_PERFETTO, "");
-  EnvVarGuard interval_guard(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, "");
-  EnvVarGuard summary_guard(astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, "");
-  auto        topology_manager      = std::make_unique<MockTopologyManager>();
-  auto        collector_manager     = std::make_unique<MockCollectorManager>();
-  auto*       collector_manager_ptr = collector_manager.get();
+  ScopedOption perfetto_guard(astl::RuntimeOptions().perfetto_path, "");
+  ScopedOption interval_guard(astl::RuntimeOptions().interval_csv_path, "");
+  EnvVarGuard  summary_guard(astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, "");
+  auto         topology_manager      = std::make_unique<MockTopologyManager>();
+  auto         collector_manager     = std::make_unique<MockCollectorManager>();
+  auto*        collector_manager_ptr = collector_manager.get();
   ALLOW_CALL(*collector_manager, RegisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
   ALLOW_CALL(*collector_manager, UnregisterRawSampleSink(_)).RETURN(ASTL_STATUS_SUCCESS);
   ALLOW_CALL(*collector_manager, ConfigureCollectionOnTarget(_, _, _)).RETURN(ASTL_STATUS_SUCCESS);

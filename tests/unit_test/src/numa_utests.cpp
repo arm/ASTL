@@ -178,10 +178,10 @@ TEST_CASE("NUMA discovery rejects partial node statistics", "[numa]") {
   CHECK(nodes.error() == expected_status);
 }
 TEST_CASE("NUMA backend integrates with common builders and platform selection", "[numa]") {
-  Fixture     fixture;
-  EnvVarGuard root{astl::EnvVar::ASTL_NUMA_ROOT, fixture.root.string()};
-  EnvVarGuard selected{astl::EnvVar::ASTL_COLLECTORS, "numa"};
-  auto        config = astl::AstlConfiguration::CreateConfiguration();
+  Fixture      fixture;
+  EnvVarGuard  root{astl::EnvVar::ASTL_NUMA_ROOT, fixture.root.string()};
+  ScopedOption selected{astl::RuntimeOptions().collectors, "numa"};
+  auto         config = astl::AstlConfiguration::CreateConfiguration();
 #if !defined(ASTL_INCLUDE_NUMA)
   REQUIRE_FALSE(config);
   CHECK(config.error() == ASTL_STATUS_BAD_CONFIGURATION);

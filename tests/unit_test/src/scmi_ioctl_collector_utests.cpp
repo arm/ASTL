@@ -206,7 +206,7 @@ auto MakeSample(astl::ScmiDataEventId data_event_id, uint64_t timestamp, uint64_
 }
 
 struct CorrelationFixture {
-  EnvVarGuard                                 software_clock{astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, ""};
+  ScopedOption<bool>                          software_clock{astl::RuntimeOptions().scmi_software_timestamps, false};
   std::unique_ptr<ScriptedScmiIoctlInterface> scripted{std::make_unique<ScriptedScmiIoctlInterface>()};
   ScriptedScmiIoctlInterface&                 interface{*scripted};
   astl::ScmiTarget                            target{"scmi_tlm-0", "correlation target", "tlm-0", nullptr};
@@ -691,7 +691,7 @@ TEST_CASE("ScmiIoctlCollector uses the default counter rate when ioctl reports z
 }
 
 TEST_CASE("ScmiIoctlCollector uses software-clock timestamps when requested", "[scmi_ioctl_collector]") {
-  EnvVarGuard env_cleanup{astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "1"};
+  ScopedOption env_cleanup{astl::RuntimeOptions().scmi_software_timestamps, true};
 
   auto  scripted_interface = std::make_unique<ScriptedScmiIoctlInterface>();
   auto& interface          = *scripted_interface;

@@ -1645,10 +1645,10 @@ TEST_CASE("astlStopCollectionOnTarget", "[unimplemented for now][wrapper]") {
   REQUIRE(StopCollectionOnTarget(invalid_target_handle) == ASTL_STATUS_INVALID_TARGET_HANDLE);
 }
 
-TEST_CASE("astlStopCollection returns INTERNAL_ERROR without an active session", "[wrapper]") {
+TEST_CASE("astlStopCollection requires initialization", "[wrapper]") {
   // Explicitly clear any orchestrator state inherited from other tests so this is order-independent
   TestOrchestratorInjector injector(nullptr);
-  REQUIRE(StopCollection() == ASTL_STATUS_INTERNAL_ERROR);
+  REQUIRE(StopCollection() == ASTL_STATUS_NOT_INITIALIZED);
 }
 
 // NOLINTBEGIN(readability-function-cognitive-complexity)

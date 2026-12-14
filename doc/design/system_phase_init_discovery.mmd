@@ -16,6 +16,8 @@ sequenceDiagram
     participant OutputManager as OutputManager
 
     %% Init
+    User->>API: astlInitialize(options)
+    API->>API: Copy options and capture environment settings
     API->>ConfigurationManager: GetConfiguration()
     ConfigurationManager-->>API: configuration | error
     API->>TopologyManager: BuildTopologyManager()
@@ -26,7 +28,7 @@ sequenceDiagram
     MetricManager-->>API: MetricManager | error
     API->>OutputManager: BuildOutputManager()
     OutputManager-->>API: OutputManager | error
-    API->>Orchestrator: InitializeInstance(...)
+    API->>Orchestrator: Publish validated runtime
     Orchestrator-->>API: ASTL_STATUS_SUCCESS
     API-->>User: status
 

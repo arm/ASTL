@@ -40,6 +40,7 @@ def write(node, local, remote):
         f"local_node {local}\\nother_node {remote}\\n")
 write("node0", 100, 100)
 write("node2", 100, 100)
+astl.initialize()
 targets = astl.get_targets()
 assert len(targets) == 1 and targets[0].name == "numa"
 target = targets[0]

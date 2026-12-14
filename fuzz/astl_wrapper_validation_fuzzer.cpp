@@ -26,6 +26,7 @@
 
 namespace {
 
+constexpr uint8_t  kFirstUninitializedInput   = 0xF0U;
 constexpr size_t   kMaxOperations             = 48;
 constexpr size_t   kCapacity                  = 2;
 constexpr uint32_t kBitsPerByte               = 8;
@@ -73,7 +74,7 @@ enum class FuzzOperation : uint8_t {
 
 class ByteCursor {
  public:
-  ByteCursor(const uint8_t* data, size_t size) : data_{data, size} {}
+  explicit ByteCursor(std::span<const uint8_t> data) : data_(data) {}
 
   auto Take() -> uint8_t {
     if (offset_ >= data_.size()) {
@@ -724,15 +725,25 @@ auto FuzzCrop(ByteCursor& input, astl_target_handle_t stable_target) -> void {
 extern "C" auto LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) -> int {
   // libFuzzer always probes the empty input before loading the seed corpus. It does not encode an API operation, so
   // leave it as a no-op instead of synthesizing an all-zero STATUS_AND_VERSION operation through ByteCursor.
-  if (size == 0U) {
+  const std::span<const uint8_t> bytes{data, size};
+  if (bytes.empty()) {
     return 0;
   }
 
-  ByteCursor input{data, size};
+  ByteCursor input{bytes};
   // The fixture is process-lifetime and all mutating operations are constrained to fail validation. Reconstructing
   // it for every input would repeatedly intern identical target metadata and obscure the API coverage signal.
   static const auto* injection = new ScopedOrchestratorInjection;
   (void)injection;
+  if (bytes.front() >= kFirstUninitializedInput) {
+    auto       saved  = astl::Orchestrator::SwapInstanceForTest(nullptr);
+    const auto status = astlStartCollection(nullptr);
+    (void)astl::Orchestrator::SwapInstanceForTest(std::move(saved));
+    if (status != ASTL_STATUS_NOT_INITIALIZED) {
+      FailInvariant("telemetry requires initialization");
+    }
+    return 0;
+  }
   const astl_target_handle_t stable_target   = GetStableTargetHandle();
   const size_t               operation_count = 1U + (input.Take() % kMaxOperations);
 

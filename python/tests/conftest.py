@@ -15,7 +15,10 @@ else:
 
 def pytest_sessionstart(session):  # noqa: ARG001
     faulthandler.enable()
-    os.environ["ASTL_CONFIG_DIR"] = "tests/config"
+    if not SKIP_IMPORT:
+        from pathlib import Path
+        os.environ["ASTL_CONFIG_DIR"] = str(Path(__file__).resolve().parents[2] / "tests/config")
+        astl.initialize()
     if SKIP_IMPORT:
         # Make explicit in logs that initialization is bypassed.
         print("[conftest] astl import bypassed (sdist integrity mode)")

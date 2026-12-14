@@ -59,6 +59,7 @@ def _poll(counter, metric, target, iterations: int = 5, interval: float = 0.2) -
 
 
 def main() -> int:
+    astl.initialize()
     target = _select_target()
     if not target:
         return 0

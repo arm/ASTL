@@ -6,6 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # ASTL fuzz targets
 
+Discovery profiles use `astlInitialize` with fixture-specific options. Inputs whose first
+byte has high nibble `0xf` exercise calls before initialization. Other inputs exercise the
+initialized discovery runtime or the wrapper's injected test runtime.
+
 Public-API fuzz targets should keep ASTL's C API, orchestrator, topology, metric
 discovery, metric management, and collectors real. Only the operating-system and
 hardware boundaries are replaced:

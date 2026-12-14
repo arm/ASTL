@@ -129,10 +129,10 @@ struct TestCollectionBackend : public astl::ICollectorManager {
 };
 
 struct GlobalCollectionFixture {
-  EnvVarGuard   perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, ""};
-  EnvVarGuard   interval_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, ""};
-  EnvVarGuard   summary_guard{astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, ""};
-  TempFileGuard cache_guard{
+  ScopedOption<std::string> perfetto_guard{astl::RuntimeOptions().perfetto_path, ""};
+  ScopedOption<std::string> interval_guard{astl::RuntimeOptions().interval_csv_path, ""};
+  EnvVarGuard               summary_guard{astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, ""};
+  TempFileGuard             cache_guard{
       std::filesystem::temp_directory_path() /
       ("astl-global-collection-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
   std::vector<const astl::ITarget*>         targets;

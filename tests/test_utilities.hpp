@@ -6,12 +6,25 @@
 #define ASTL_TEST_UTILITIES_H_
 
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 
 #include "../../utils/astl_utils.hpp"
 #include "astl/astl_test_hooks.h"
 #include "orchestrator/orchestrator.hpp"
+
+inline auto TestInitializationOptions() -> astl_initialize_params_t {
+  astl_initialize_params_t params{};
+  params.size      = sizeof(params);
+  params.log_level = std::getenv("ASTL_TEST_ERROR_LOGGING") ? ASTL_LOG_LEVEL_ERROR : ASTL_LOG_LEVEL_OFF;
+  return params;
+}
+
+inline auto InitializeTestRuntime() -> astl_status_code {
+  const auto options = TestInitializationOptions();
+  return astlInitialize(&options);
+}
 
 /**
  * @brief RAII guard to remove a temporary file upon destruction
@@ -38,6 +51,22 @@ struct TempFileGuard {
  */
 
 [[noreturn]] auto ExitForkedTestChild(int exit_code) noexcept -> void;
+
+template <typename T>
+class ScopedOption {
+ public:
+  explicit ScopedOption(T& option) : option_(option), original_(option) {}
+  ScopedOption(T& option, const std::type_identity_t<T>& value) : ScopedOption(option) { option_ = value; }
+  ScopedOption(const ScopedOption&)                    = delete;
+  auto operator=(const ScopedOption&) -> ScopedOption& = delete;
+  ScopedOption(ScopedOption&&)                         = delete;
+  auto operator=(ScopedOption&&) -> ScopedOption&      = delete;
+  ~ScopedOption() { option_ = std::move(original_); }
+
+ private:
+  T& option_;
+  T  original_;
+};
 
 struct EnvVarGuard {
   // restore original value on destruction

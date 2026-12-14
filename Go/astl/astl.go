@@ -26,6 +26,47 @@ import (
 	"unsafe"
 )
 
+// LogLevel selects the minimum runtime log severity. Its zero value disables logging.
+type LogLevel int32
+
+const (
+	LogLevelUnknown  LogLevel = C.ASTL_LOG_LEVEL_UNKNOWN
+	LogLevelOff      LogLevel = C.ASTL_LOG_LEVEL_OFF
+	LogLevelTrace    LogLevel = C.ASTL_LOG_LEVEL_TRACE
+	LogLevelDebug    LogLevel = C.ASTL_LOG_LEVEL_DEBUG
+	LogLevelInfo     LogLevel = C.ASTL_LOG_LEVEL_INFO
+	LogLevelWarn     LogLevel = C.ASTL_LOG_LEVEL_WARN
+	LogLevelError    LogLevel = C.ASTL_LOG_LEVEL_ERROR
+	LogLevelCritical LogLevel = C.ASTL_LOG_LEVEL_CRITICAL
+	LogLevelDefault  LogLevel = C.ASTL_LOG_LEVEL_DEFAULT
+)
+
+// InitializeOptions configures the process-wide runtime. Its zero value selects the defaults.
+type InitializeOptions struct {
+	TempDir    string
+	OutputDir  string
+	LogLevel   LogLevel
+	LogName    string
+	LogConsole bool
+}
+
+// Initialize prepares telemetry for discovery. Passing nil selects the defaults.
+func Initialize(options *InitializeOptions) error {
+	if options == nil {
+		return checkStatus("Initialize", C.astlInitialize(nil))
+	}
+	params := C.astl_initialize_params_t{size: C.sizeof_astl_initialize_params_t}
+	params.temp_dir = C.CString(options.TempDir)
+	defer C.free(unsafe.Pointer(params.temp_dir))
+	params.output_dir = C.CString(options.OutputDir)
+	defer C.free(unsafe.Pointer(params.output_dir))
+	params.log_level = C.astl_log_level_t(options.LogLevel)
+	params.log_name = C.CString(options.LogName)
+	defer C.free(unsafe.Pointer(params.log_name))
+	params.log_console = C.bool(options.LogConsole)
+	return checkStatus("Initialize", C.astlInitialize(&params))
+}
+
 type Status uint32
 
 const (
@@ -73,6 +114,7 @@ const (
 	StatusResumeUnsupported               Status = Status(C.ASTL_STATUS_RESUME_UNSUPPORTED)
 	StatusNoNewSample                     Status = Status(C.ASTL_STATUS_NO_NEW_SAMPLE)
 	StatusSampleDropped                   Status = Status(C.ASTL_STATUS_SAMPLE_DROPPED)
+	StatusNotInitialized                  Status = Status(C.ASTL_STATUS_NOT_INITIALIZED)
 	StatusInternalError                   Status = Status(C.ASTL_STATUS_INTERNAL_ERROR)
 )
 

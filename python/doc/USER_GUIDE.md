@@ -66,6 +66,7 @@ If pandas is absent, `to_dataframe()` gracefully returns a list of dictionaries.
 
 ```python
 import astl
+astl.initialize()
 from astl.streaming import configure_basic_collection, poll_counter_once, stream_counter
 
 # Pick a target and a counter object
@@ -141,14 +142,13 @@ from astl.session import Session
 
 t = astl.get_targets()[0]
 cs = astl.get_counters(t)[:1]
-with Session(target=t, counters=cs, auto_initialize=True) as sess:
+with Session(target=t, counters=cs) as sess:
     snapshot = sess.poll_once()
     print(snapshot["counters"])  # mapping: name -> list of (ts, value)
 # Ensures best-effort stop on exit (with internal safety guards)
 ```
 
-`Session` tolerates already-initialized state and safely no-ops on cleanup for
-recoverable configuration-state lifecycle statuses.
+Initialize before discovering handles supplied to a `Session`.
 
 ---
 
@@ -166,6 +166,7 @@ The Python facade exposes the C save/load session APIs:
 
 ```python
 import astl
+astl.initialize()
 
 t = astl.get_targets()[0]
 c = astl.get_counters(t)[0]
@@ -196,6 +197,7 @@ samples whose timestamp falls within a single time window.
 
 ```python
 import astl
+astl.initialize()
 
 # Crop APIs permanently discard samples outside the requested time window.
 # Precondition: collection must be stopped on affected targets.
@@ -241,6 +243,7 @@ astl.crop_samples_on_target(t, start_ts=2_000_000_000, end_ts=5_000_000_000)
 
 ```python
 import astl
+astl.initialize()
 t = astl.get_targets()[0]
 print("Targets:", astl.get_targets())
 print("Counters:", astl.get_counters(t))
@@ -286,6 +289,7 @@ average, and sample count for any arithmetic metric without iterating raw sample
 
 ```python
 import astl
+astl.initialize()
 
 t = astl.get_targets()[0]
 m = astl.get_metrics(t)[0]       # must be an arithmetic type (int or float)
@@ -331,6 +335,7 @@ min/max/avg summary: it returns the exact distribution of observed values.
 
 ```python
 import astl
+astl.initialize()
 
 t = astl.get_targets()[0]
 m = astl.get_metrics(t)[0]   # must be a supported metric type
@@ -378,6 +383,7 @@ samples or drive UI dropdowns without hard-coding platform knowledge.
 
 ```python
 import astl
+astl.initialize()
 
 t = astl.get_targets()[0]
 metrics = astl.get_metrics(t)
@@ -448,6 +454,7 @@ for res in stream_metric(t, m, interval_sec=1.0, iterations=3):
 ```python
 import asyncio
 import astl
+astl.initialize()
 from astl.streaming import stream_counter, configure_basic_collection
 
 async def main():
@@ -475,7 +482,7 @@ Streaming returns lightweight records (e.g., `PollResult`) with fields like `tim
 
 ```python
 from astl import diagnostics
-info = diagnostics(initialize_if_needed=True)
+info = diagnostics()
 print(info.to_dict())
 ```
 
@@ -516,6 +523,7 @@ Edge Behaviors:
 from astl.streaming import stream_counter, configure_basic_collection
 from astl.derived import rates
 import astl
+astl.initialize()
 
 t = astl.get_targets()[0]
 c = astl.get_counters(t)[0]
@@ -599,12 +607,13 @@ repeated reload cycles.
 
 ```python
 import astl
+astl.initialize()
 from astl.session import Session
 from astl.streaming import stream_counter
 from astl.derived import rates
 from astl.dataframe import to_dataframe
 
-with Session(auto_initialize=True) as sess:
+with Session() as sess:
     t = sess.target
     cs = sess.counters
     if t is None or not cs:

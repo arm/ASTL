@@ -184,7 +184,25 @@ For legacy sysfs-only systems, mount the sysfs interface:
 mount -t stlmfs none /sys/fs/arm_telemetry/
 ```
 
-2. Initialize ASTL
+2. Initialize ASTL before discovery, live collection, or loading a saved collection.
+
+```c
+astl_initialize_params_t init = {0};
+init.size = sizeof(init);
+init.log_level = ASTL_LOG_LEVEL_WARN;
+astl_status_code status = astlInitialize(&init);
+if (status != ASTL_STATUS_SUCCESS) {
+    fprintf(stderr, "astlInitialize: %s\n", astlGetLastStatusString());
+    return status;
+}
+```
+
+Use `astlInitialize(NULL)`, `astl.initialize()` in Python, or `astl.Initialize(nil)` in Go
+for the defaults. Initialize once and reuse the runtime for sequential collections.
+Reinitializing or loading a recording replaces settled data and invalidates handles.
+Stop active and paused collections first. A completed immediate read requires no stop.
+See the [initialization contract](doc/ASTL_API_specification.md#runtime-initialization)
+for option defaults and failure handling.
 
 The procfs collector exposes the `sysutil` target with portable CPU and memory
 metric names. See [System utilization](doc/system_utilization.md) for the names,
@@ -197,7 +215,7 @@ On Linux, the NUMA collector exposes the `numa` target when readable NUMA statis
 are available in sysfs. See [NUMA telemetry](doc/numa.md) for allocation counters,
 locality percentages, and sampling semantics.
 
-Use these environment variables to select collectors or redirect backend paths:
+Each successful `astlInitialize` captures the following environment settings, including when called with `NULL`. Changes take effect after the next successful initialization.
 
 - `ASTL_COLLECTORS`: comma-separated allowlist of collectors used for live
   discovery. Supported names are `scmi`, `libsensors`, `procfs`, `numa`, and `windows_pdh`. Unset or
@@ -206,7 +224,15 @@ Use these environment variables to select collectors or redirect backend paths:
   Use `ASTL_COLLECTORS=procfs,windows_pdh` for portable system utilization through
   the `sysutil` target and `cpu.*` / `memory.*` metric names.
 - `ASTL_SCMI_INTERFACE`: SCMI backend preference. Accepted values are `auto`,
-  `ioctl`, and `sysfs`; unset or unknown values use `auto`.
+  `ioctl`, and `sysfs`; empty selects `auto`.
+- `ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS`: use the software clock for SCMI samples. Defaults to off.
+- `ASTL_LOG_SOURCE_LOC`: include source locations in enabled log messages. Defaults to off.
+- `ASTL_OUTPUT_INTERVAL_CSV`: interval report filename, relative to `output_dir` or absolute. Unset or empty disables the report.
+- `ASTL_LOG_RAW_SAMPLES`: set to `1` to write metric input readings to `raw_samples.csv` under `output_dir`. Defaults to off.
+- `ASTL_OUTPUT_PERFETTO`: Perfetto trace filename. Unset or empty disables this output.
+
+Development environments can also override backend filesystem roots.
+
 - `ASTL_SCMI_IOCTL_DEV_ROOT`: ioctl device root. Defaults to `/dev/scmi`.
 - `ASTL_SCMI_SYSFS_TELEMETRY_ROOT`: legacy sysfs telemetry root. Defaults to
   `/sys/fs/arm_telemetry`.
@@ -221,10 +247,6 @@ Some developers might have a reason to use modified platform definition and metr
 You can use ASTL_CONFIG_DIR for this.
 
 ```bash
-# optional - discover only SCMI targets and metrics
-export ASTL_COLLECTORS="scmi"
-# optional - force the legacy sysfs backend, for example when using MockSysfs
-export ASTL_SCMI_INTERFACE="sysfs"
 # optional - if SCMI ioctl devices are not under /dev/scmi
 export ASTL_SCMI_IOCTL_DEV_ROOT="/path/to/scmi-devices"
 # optional - if your SCMI sysfs is not in the expected mount point
@@ -1167,11 +1189,7 @@ you want programmatic access to the collected data.
 
 2. Perfetto JSON Trace Output (Visualization) — **experimental**
 
-Set the output path before stopping collection:
-
-```bash
-export ASTL_OUTPUT_PERFETTO=/tmp/astl_trace.json
-```
+Set `ASTL_OUTPUT_PERFETTO` before initialization, for example `export ASTL_OUTPUT_PERFETTO=/tmp/astl_trace.json`.
 
 ASTL writes the trace after collection stops, rather than incrementally during
 sampling. The file is a JSON array containing trace/system metadata, target and
@@ -1201,11 +1219,7 @@ Import the file in [Perfetto UI](https://ui.perfetto.dev) using "Open trace file
 
 3. Interval CSV Output (Post-Collection Time Series) — **experimental**
 
-Set the output path before stopping collection:
-
-```bash
-export ASTL_OUTPUT_INTERVAL_CSV=/tmp/astl_intervals.csv
-```
+Set `ASTL_OUTPUT_INTERVAL_CSV` before initialization, for example `export ASTL_OUTPUT_INTERVAL_CSV=/tmp/astl_intervals.csv`.
 
 The report starts with collection metadata, followed by one section per
 metric/target pair. Each section contains its name, a blank line, the
@@ -1331,8 +1345,6 @@ and `--help` lists its options. In a separate
 terminal, select its legacy sysfs interface before running an ASTL application:
 
 ```sh
-export ASTL_COLLECTORS=scmi
-export ASTL_SCMI_INTERFACE=sysfs
 export ASTL_SCMI_SYSFS_TELEMETRY_ROOT=/tmp/scmi
 ```
 

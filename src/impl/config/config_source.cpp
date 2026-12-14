@@ -167,6 +167,7 @@ auto ConfigSource::Create(const std::filesystem::path& binary_path)
     std::filesystem::path directory;
     if (explicit_directory) {
       if (configured.empty()) {
+        SetLastStatusString(std::string_view{"ASTL_CONFIG_DIR is empty"});
         ASTL_LOG_ERROR("ASTL_CONFIG_DIR is empty");
         return astl::compat::unexpected(ASTL_STATUS_BAD_CONFIGURATION);
       }
@@ -180,9 +181,11 @@ auto ConfigSource::Create(const std::filesystem::path& binary_path)
     if (!directory.empty()) {
       auto documents = ReadDirectory(directory);
       if (!documents) {
+        SetLastStatusString(std::format("Unable to read configuration directory {}", directory.string()));
         return astl::compat::unexpected(documents.error());
       }
       if (documents->empty()) {
+        SetLastStatusString(std::format("No JSON resources in {}", directory.string()));
         ASTL_LOG_ERROR("Config directory contains no JSON resources: {}", directory.string());
         return astl::compat::unexpected(ASTL_STATUS_BAD_CONFIGURATION);
       }

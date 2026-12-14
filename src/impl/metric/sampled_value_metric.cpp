@@ -12,7 +12,7 @@ namespace {
 auto SummaryLogger() -> Logger& {
   // Session loading creates every discovered metric, including metrics without
   // samples. Share one lazily opened sink instead of opening a file per metric.
-  static Logger logger{LogLevel::Info, false, false, "sampled_value_summary.log"};
+  static Logger logger{ASTL_LOG_LEVEL_INFO, false, false, "sampled_value_summary.log"};
   return logger;
 }
 }  // namespace

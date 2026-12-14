@@ -615,9 +615,12 @@ auto main(int argc, char* argv[]) -> int {
     return 0;
   }
 
+  auto status = astlInitialize(nullptr);
+  if (status != ASTL_STATUS_SUCCESS) {
+    std::cerr << "astlInitialize: " << astlGetLastStatusString() << '\n';
+    return 1;
+  }
   PrintSystemInfo();
-
-  astl_status_code status{ASTL_STATUS_SUCCESS};
 
   const bool do_load_session = args.contains("load");
   if (do_load_session) {

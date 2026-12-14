@@ -228,7 +228,7 @@ TEST_CASE("CollectorManager::BuildCollectorManager uses SCMI target metadata for
 }
 
 TEST_CASE("CollectorManager::BuildCollectorManager honors forced SCMI ioctl backend", "[collector_manager]") {
-  EnvVarGuard backend_guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "ioctl");
+  ScopedOption backend_guard(astl::RuntimeOptions().scmi_interface, "ioctl");
 
   auto configuration_result = astl::AstlConfiguration::CreateConfiguration();
   REQUIRE(configuration_result.has_value());

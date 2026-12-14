@@ -710,22 +710,6 @@ TEST_CASE("ConfigurationManager::GetConfiguration returns configuration", "[Conf
   (void)config;  // suppress unused variable warning; no further inspection per requirements
 }
 
-TEST_CASE("ConfigurationManager load-file override round-trips and clears", "[ConfigManager][Paths]") {
-  astl::ConfigurationManager::SetLoadFilePathOverride(astl::compat::nullopt);
-  REQUIRE_FALSE(astl::ConfigurationManager::GetLoadFilePathOverride().has_value());
-
-  const auto override_path = std::filesystem::path{"/tmp/test-session.astl"};
-  astl::ConfigurationManager::SetLoadFilePathOverride(override_path);
-
-  auto current_override = astl::ConfigurationManager::GetLoadFilePathOverride();
-  REQUIRE(current_override.has_value());
-  REQUIRE(current_override.value() == override_path);
-
-  astl::ConfigurationManager::SetLoadFilePathOverride(astl::compat::nullopt);
-  REQUIRE_FALSE(astl::ConfigurationManager::GetLoadFilePathOverride().has_value());
-}
-
-// ===================== Identifier Parsing Tests =====================
 TEST_CASE("ParseConfiguration missing identifier defaults to unknown/UNKNOWN", "[ConfigManager][Identifier]") {
   // Test with metric declaration JSON that would be in a metrics file
   constexpr auto json_metrics_data = R"json(

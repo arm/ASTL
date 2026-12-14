@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <bit>
 #include <iterator>
 #include <limits>
 #include <mutex>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -16,18 +18,22 @@
 #include "astl/astl.h"
 #include "astl_cxx_compat.hpp"
 #include "astl_internal_status.hpp"
+#include "astl_scope_exit.hpp"
+#include "astl_utils.hpp"
 #include "common/astl_defines.hpp"
 #include "common/metric_config.hpp"
 #include "common/string_pool.hpp"
 #include "common/system_info.hpp"
-#include "config/configuration_manager.hpp"
+#include "config/astl_configuration.hpp"
 #include "metric/counter.hpp"
 #include "metric/event_metric.hpp"
 #include "metric/finite_set_metric.hpp"
 #include "metric/i_metric.hpp"
 #include "metric/i_metric_manager.hpp"
+#include "metric/raw_metric.hpp"
 #include "metric/residency_metric.hpp"
 #include "orchestrator/orchestrator.hpp"
+#include "orchestrator/orchestrator_builder.hpp"
 #include "output/i_output_manager.hpp"
 #include "output/summarizer.hpp"
 #include "target.hpp"
@@ -85,20 +91,124 @@ auto NormalizePublicApiStatus(astl_status_code status) noexcept -> astl_status_c
   return public_status;
 }
 
-template <typename Closure>
-auto RunPublicApi(Closure&& func) noexcept -> astl_status_code {
-  astl::ClearLastStatusString();
-  return NormalizePublicApiStatus(std::forward<Closure>(func)());
+namespace {
+auto ApiMutex() -> std::mutex& {
+  static std::mutex mutex;
+  return mutex;
 }
 
-auto GetCApiMutex() noexcept -> std::mutex& {
-  // Global C-API serialization point.
-  // Purpose: make exported C entrypoints safe under concurrent calls while preserving
-  // existing non-thread-safe internals and singleton lazy-init flows.
-  // We intentionally use a non-recursive mutex and avoid lock re-entry patterns.
-  static std::mutex c_api_mutex;
-  return c_api_mutex;
+template <typename Closure>
+auto RunPublicApi(Closure&& func, bool requires_runtime = true) noexcept -> astl_status_code {
+  std::lock_guard lock(ApiMutex());
+  astl::ClearLastStatusString();
+  auto status = ASTL_STATUS_INTERNAL_ERROR;
+  try {
+    status = requires_runtime && !astl::Orchestrator::IsInitialized() ? ASTL_STATUS_NOT_INITIALIZED
+                                                                      : std::forward<Closure>(func)();
+  } catch (const std::bad_alloc&) {
+    status = ASTL_STATUS_OUT_OF_MEMORY;
+  } catch (const std::filesystem::filesystem_error& error) {
+    astl::SetLastStatusString(std::string_view{error.what()});
+    status = ASTL_STATUS_FILE_ERROR;
+  } catch (const std::exception& error) {
+    astl::SetLastStatusString(std::string_view{error.what()});
+  } catch (...) {
+    // Unknown exceptions retain the default internal-error status.
+  }
+  return NormalizePublicApiStatus(status);
 }
+
+auto CanReplaceRuntime() -> bool {
+  const auto runtime = astl::Orchestrator::GetInstance();
+  if (!runtime) {
+    return true;
+  }
+  using State = astl::Orchestrator::TargetCollectionState;
+  return std::ranges::none_of(runtime->get()->GetAllTargetCollectionStates(), [](const auto& entry) {
+    const auto state = entry.second;
+    return state == State::STARTING || state == State::STARTED || state == State::PAUSED;
+  });
+}
+
+auto PublishRuntime(const astl::AstlConfiguration& config, const astl::InitializationOptions* init_options = nullptr)
+    -> astl_status_code {
+  auto runtime = BuildOrchestrator(config);
+  if (!runtime) {
+    return runtime.error();
+  }
+  // Opening an enabled raw log truncates the file. Finish discovery first so a failed rebuild preserves its rows.
+  auto raw_logger = init_options ? astl::RawMetric::PrepareRawSampleLogger(*init_options) : nullptr;
+  astl::Orchestrator::PublishInstance(std::move(*runtime));
+  if (init_options) {
+    astl::RawMetric::SetRawSampleLogger(std::move(raw_logger));
+  }
+  return ASTL_STATUS_SUCCESS;
+}
+
+auto ReadInitializationOptions(const astl_initialize_params_t* params) -> astl::InitializationOptions {
+  astl::InitializationOptions options;
+  options.collectors               = astl::GetEnvVar(astl::EnvVar::ASTL_COLLECTORS);
+  options.scmi_interface           = astl::GetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE);
+  options.scmi_software_timestamps = astl::IsEnvVarSet(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS);
+  options.log_source_location      = astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC);
+  options.perfetto_path            = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_PERFETTO);
+  options.interval_csv_path        = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV);
+  options.log_raw_samples          = astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_RAW_SAMPLES);
+  if (params) {
+    const auto string_or_empty = [](const char* value) { return value ? value : ""; };
+    options.temp_dir           = string_or_empty(params->temp_dir);
+    options.output_dir         = string_or_empty(params->output_dir);
+    // A C caller can supply a value outside the C++ enum range. Validate its integer representation first.
+    const auto level    = std::bit_cast<std::underlying_type_t<astl_log_level_t>>(params->log_level);
+    options.log_level   = level >= ASTL_LOG_LEVEL_OFF && level <= ASTL_LOG_LEVEL_DEFAULT
+                              ? static_cast<astl_log_level_t>(level)
+                              : ASTL_LOG_LEVEL_UNKNOWN;
+    options.log_name    = string_or_empty(params->log_name);
+    options.log_console = params->log_console;
+  }
+  return options;
+}
+
+auto InitializeRuntime(astl::InitializationOptions options) -> astl_status_code {
+  if (options.log_level == ASTL_LOG_LEVEL_UNKNOWN) {
+    astl::SetLastStatusString(std::string_view{"Unknown initialization log level"});
+    return ASTL_STATUS_BAD_CONFIGURATION;
+  }
+
+  // Discovery uses the candidate settings under the API mutex. Restore the live settings on any failure.
+  auto                     previous_logger  = astl::Logger::Exchange(astl::Logger::Prepare(options));
+  auto                     previous_options = std::exchange(astl::RuntimeOptions(), std::move(options));
+  astl::compat::scope_exit rollback([&] {
+    astl::RuntimeOptions() = std::move(previous_options);
+    (void)astl::Logger::Exchange(std::move(previous_logger));
+  });
+
+  auto config = astl::AstlConfiguration::CreateConfiguration();
+  if (!config) {
+    return config.error();
+  }
+  const auto status = PublishRuntime(*config, &astl::RuntimeOptions());
+  if (status == ASTL_STATUS_SUCCESS) {
+    rollback.release();
+  }
+  return status;
+}
+
+auto LoadReplayRuntime(const std::filesystem::path& path) -> astl_status_code {
+  const auto current = astl::Orchestrator::GetInstance();
+  auto       config  = current->get()->GetConfiguration();
+  if (!config) {
+    // Injected test runtimes can have no live discovery configuration.
+    auto defaults = astl::AstlConfiguration::CreateConfiguration();
+    if (!defaults) {
+      return defaults.error();
+    }
+    config = std::move(*defaults);
+  }
+  config->load_file_path = path;
+  return PublishRuntime(*config);
+}
+}  // namespace
 
 auto GetConfiguredTargets(astl::Orchestrator& orchestrator) noexcept -> std::vector<const astl::ITarget*> {
   std::vector<const astl::ITarget*> configured_targets;
@@ -1118,10 +1228,24 @@ auto GetMetricHandlesInGroupForTarget(astl::IMetricManager* metric_manager, astl
  **********************            SYSTEM PROPERTIES         ************************
  **********************************************************************************/
 
+auto astlInitialize(const astl_initialize_params_t* params) noexcept -> astl_status_code {
+  return RunPublicApi(
+      [&] {
+        const auto status = params ? ValidateApiParams(params) : ASTL_STATUS_SUCCESS;
+        if (status != ASTL_STATUS_SUCCESS) {
+          return status;
+        }
+        if (!CanReplaceRuntime()) {
+          return ASTL_STATUS_COLLECTION_NOT_STOPPED;
+        }
+        return InitializeRuntime(ReadInitializationOptions(params));
+      },
+      false);
+}
+
 auto astlGetSystemInfo(const astl_get_system_info_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1159,8 +1283,7 @@ auto astlGetSystemInfo(const astl_get_system_info_params_t* params) noexcept -> 
 
 auto astlGetTargetCount(const astl_get_target_count_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1259,8 +1382,7 @@ auto PopulateTargetProperties(const VersionedPropertiesSpan&                  ta
 auto astlGetTargets(const astl_get_targets_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -1302,8 +1424,7 @@ auto astlGetTargets(const astl_get_targets_params_t* params) noexcept -> astl_st
 auto astlGetCounterCountOnTarget(const astl_get_counter_count_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -1336,8 +1457,7 @@ auto astlGetCounterCountOnTarget(const astl_get_counter_count_params_t* params) 
 auto astlGetCountersOnTarget(const astl_get_counters_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -1395,8 +1515,7 @@ auto astlGetCountersOnTarget(const astl_get_counters_params_t* params) noexcept 
 auto astlGetMetricCountOnTarget(const astl_get_metric_count_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -1428,8 +1547,7 @@ auto astlGetMetricCountOnTarget(const astl_get_metric_count_params_t* params) no
 
 auto astlGetMetricsOnTarget(const astl_get_metrics_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1490,8 +1608,7 @@ static auto GetMetricStateCountHelper(astl_metric_props_t const& properties, ast
 auto astlGetMetricStateCountOnTarget(const astl_get_metric_state_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1640,8 +1757,7 @@ auto PopulateResidencyStateNames(const astl::IMetric* metric, std::span<astl_sta
 
 auto astlGetMetricStatesOnTarget(const astl_get_metric_states_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1707,8 +1823,7 @@ auto astlGetMetricStatesOnTarget(const astl_get_metric_states_on_target_params_t
 auto astlGetMetricEventCountOnTarget(const astl_get_metric_event_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1744,8 +1859,7 @@ auto astlGetMetricEventCountOnTarget(const astl_get_metric_event_count_on_target
 
 auto astlGetMetricEventsOnTarget(const astl_get_metric_events_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1810,8 +1924,7 @@ auto astlGetMetricEventsOnTarget(const astl_get_metric_events_on_target_params_t
 
 auto astlGetMetricGroupCount(const astl_get_metric_group_count_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1844,8 +1957,7 @@ auto astlGetMetricGroupCount(const astl_get_metric_group_count_params_t* params)
 auto astlGetMetricGroupCountOnTarget(const astl_get_metric_group_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1893,8 +2005,7 @@ auto astlGetMetricGroupCountOnTarget(const astl_get_metric_group_count_on_target
 auto astlGetMetricGroupsOnTarget(const astl_get_metric_groups_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -1926,8 +2037,7 @@ auto astlGetMetricGroupsOnTarget(const astl_get_metric_groups_on_target_params_t
 
 auto astlGetMetricGroups(const astl_get_metric_groups_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1951,8 +2061,7 @@ auto astlGetMetricGroups(const astl_get_metric_groups_params_t* params) noexcept
 auto astlGetMetricGroupMetricCount(const astl_get_metric_group_metric_count_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -1990,8 +2099,7 @@ auto astlGetMetricGroupMetricCount(const astl_get_metric_group_metric_count_para
 auto astlGetMetricGroupMetrics(const astl_get_metric_group_metrics_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -2027,8 +2135,6 @@ auto astlGetMetricGroupMetrics(const astl_get_metric_group_metrics_params_t* par
 auto astlGetMetricGroupMetricCountOnTarget(const astl_get_metric_group_metric_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-
     // unpack important parameters and components
     auto components_or_error = UnpackParamsForGetMetricGroups(params);
     if (!components_or_error) {
@@ -2054,8 +2160,7 @@ auto astlGetMetricGroupMetricCountOnTarget(const astl_get_metric_group_metric_co
 auto astlGetMetricGroupMetricsOnTarget(const astl_get_metric_group_metrics_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        components_or_error = UnpackParamsForGetMetricGroups(params);
+    auto components_or_error = UnpackParamsForGetMetricGroups(params);
     if (!components_or_error) {
       return components_or_error.error();
     }
@@ -2418,8 +2523,7 @@ template <auto HandlesMember, auto CountMember, typename Params, typename Resolv
 auto ConfigureCollectionOnAllTargets(const Params* params, astl_status_code unsupported_status, Resolve resolve,
                                      Configure configure) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2457,8 +2561,7 @@ auto ConfigureCollectionOnAllTargets(const Params* params, astl_status_code unsu
 auto astlConfigureCounterCollectionOnTarget(const astl_configure_counter_collection_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2491,8 +2594,7 @@ auto astlConfigureMetricCollectionOnTarget(const astl_configure_metric_collectio
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -2543,8 +2645,7 @@ auto astlConfigureMetricGroupCollectionOnTarget(
     const astl_configure_metric_group_collection_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      const auto                  params_status = ValidateApiParams(params);
+      const auto params_status = ValidateApiParams(params);
       if (params_status != ASTL_STATUS_SUCCESS) {
         return params_status;
       }
@@ -2596,8 +2697,7 @@ auto astlConfigureMetricGroupCollectionOnTarget(
 auto astlConfigureMetricGroupCollection(const astl_configure_metric_group_collection_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2622,8 +2722,7 @@ auto astlConfigureMetricGroupCollection(const astl_configure_metric_group_collec
 
 auto astlReadImmediateOnTarget(const astl_read_immediate_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2640,8 +2739,7 @@ auto astlReadImmediateOnTarget(const astl_read_immediate_on_target_params_t* par
 
 auto astlReadImmediate(const astl_read_immediate_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2679,8 +2777,7 @@ auto astlReadImmediate(const astl_read_immediate_params_t* params) noexcept -> a
 
 auto astlStartCollectionOnTarget(const astl_start_collection_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2697,8 +2794,7 @@ auto astlStartCollectionOnTarget(const astl_start_collection_on_target_params_t*
 
 auto astlStartCollection(const astl_start_collection_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2714,8 +2810,7 @@ auto astlStartCollection(const astl_start_collection_params_t* params) noexcept 
 auto astlStartCollectionOnTargetPaused(const astl_start_collection_on_target_paused_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2732,8 +2827,7 @@ auto astlStartCollectionOnTargetPaused(const astl_start_collection_on_target_pau
 
 auto astlStartCollectionPaused(const astl_start_collection_paused_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2748,8 +2842,7 @@ auto astlStartCollectionPaused(const astl_start_collection_paused_params_t* para
 
 auto astlPauseCollectionOnTarget(const astl_pause_collection_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2790,8 +2883,7 @@ static auto ApplyToAllTargets(std::string_view operation_name, auto op_fn) noexc
 
 auto astlPauseCollection(const astl_pause_collection_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2804,8 +2896,7 @@ auto astlPauseCollection(const astl_pause_collection_params_t* params) noexcept 
 auto astlResumeCollectionOnTarget(const astl_resume_collection_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2825,8 +2916,7 @@ auto astlResumeCollectionOnTarget(const astl_resume_collection_on_target_params_
 
 auto astlResumeCollection(const astl_resume_collection_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2838,8 +2928,7 @@ auto astlResumeCollection(const astl_resume_collection_params_t* params) noexcep
 
 auto astlStopCollectionOnTarget(const astl_stop_collection_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        target_or_error = ResolveTargetFromApiParams(params);
+    auto target_or_error = ResolveTargetFromApiParams(params);
     if (!target_or_error) {
       return target_or_error.error();
     }
@@ -2856,8 +2945,7 @@ auto astlStopCollectionOnTarget(const astl_stop_collection_on_target_params_t* p
 
 auto astlStopCollection(const astl_stop_collection_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -2871,7 +2959,6 @@ auto astlStopCollection(const astl_stop_collection_params_t* params) noexcept ->
 auto astlSaveCollection(const astl_save_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
     return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
       if (!params) {
         return ASTL_STATUS_BAD_ARGUMENT;
       }
@@ -2906,42 +2993,24 @@ auto astlSaveCollection(const astl_save_params_t* params) noexcept -> astl_statu
 
 /*** Load collection session from .astl file ***/
 auto astlLoadCollection(const astl_load_params_t* params) noexcept -> astl_status_code {
-  return RunPublicApi([&]() noexcept -> astl_status_code {
-    return [&]() noexcept -> astl_status_code {
-      std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-      if (!params) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-      const auto load_params_struct_status = GetStructVersionStatus(*params);
-      if (load_params_struct_status != ASTL_STATUS_SUCCESS) {
-        return load_params_struct_status;
-      }
-      if (params->flags != 0) {
-        return ASTL_STATUS_INVALID_FLAG_VALUE;
-      }
-      if ((params->input_file_path == nullptr) || std::string_view{params->input_file_path}.empty()) {
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-
-      auto expanded_path = astl::ExpandFilePath(params->input_file_path);
-      if (!expanded_path) {
-        ASTL_LOG_ERROR("astlLoadCollection: invalid input_file_path '{}': {}",
-                       (params->input_file_path ? params->input_file_path : "<null>"), expanded_path.error());
-        return ASTL_STATUS_BAD_ARGUMENT;
-      }
-
-      astl::Orchestrator::ResetInstance();
-      astl::ConfigurationManager::SetLoadFilePathOverride(
-          astl::compat::optional<std::filesystem::path>{*expanded_path});
-
-      auto const& orchestrator_or_error = astl::Orchestrator::GetInstance();
-      if (!orchestrator_or_error) {
-        return orchestrator_or_error.error();
-      }
-
-      (void)params->chunk_size_bytes;
-      return ASTL_STATUS_SUCCESS;
-    }();
+  return RunPublicApi([&] {
+    const auto status = ValidateApiParams(params);
+    if (status != ASTL_STATUS_SUCCESS) {
+      return status;
+    }
+    if (params->input_file_path == nullptr || std::string_view{params->input_file_path}.empty()) {
+      return ASTL_STATUS_BAD_ARGUMENT;
+    }
+    auto expanded_path = astl::ExpandFilePath(params->input_file_path);
+    if (!expanded_path) {
+      ASTL_LOG_ERROR("astlLoadCollection: invalid input_file_path '{}': {}", params->input_file_path,
+                     expanded_path.error());
+      return ASTL_STATUS_BAD_ARGUMENT;
+    }
+    if (!CanReplaceRuntime()) {
+      return ASTL_STATUS_COLLECTION_NOT_STOPPED;
+    }
+    return LoadReplayRuntime(*expanded_path);
   });
 }
 
@@ -2949,7 +3018,6 @@ auto astlLoadCollection(const astl_load_params_t* params) noexcept -> astl_statu
 auto astlGetCounterSampleCountOnTarget(const astl_get_counter_sample_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
     return GetSampleCountOnTarget(params, "astlGetCounterSampleCountOnTarget", ParseCounterSampleCountRequest,
                                   "orchestrator.VisitProcessedMetricSampleBatches");
   });
@@ -2958,8 +3026,7 @@ auto astlGetCounterSampleCountOnTarget(const astl_get_counter_sample_count_on_ta
 auto astlGetCounterSamplesOnTarget(const astl_get_counter_samples_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        status = ValidateTimestampedApiParams(params, "astlGetCounterSamplesOnTarget");
+    auto status = ValidateTimestampedApiParams(params, "astlGetCounterSamplesOnTarget");
     if (status == ASTL_STATUS_SUCCESS) {
       auto request_or_error = ParseCounterSamplesRequest(*params);
       if (!request_or_error) {
@@ -2977,8 +3044,7 @@ auto astlGetCounterSamplesOnTarget(const astl_get_counter_samples_on_target_para
 auto astlGetMetricSampleCountOnTarget(const astl_get_metric_sample_count_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        status = ValidateTimestampedApiParams(params, "astlGetMetricSampleCountOnTarget");
+    auto status = ValidateTimestampedApiParams(params, "astlGetMetricSampleCountOnTarget");
     if (status != ASTL_STATUS_SUCCESS) {
       return status;
     }
@@ -3014,9 +3080,8 @@ auto astlGetMetricSampleCountOnTarget(const astl_get_metric_sample_count_on_targ
 auto astlGetMetricSamplesOnTarget(const astl_get_metric_samples_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    astl::EmptyResultReason     empty_reason = astl::EmptyResultReason::UNKNOWN;
-    auto                        status       = ValidateTimestampedApiParams(params, "astlGetMetricSamplesOnTarget");
+    astl::EmptyResultReason empty_reason = astl::EmptyResultReason::UNKNOWN;
+    auto                    status       = ValidateTimestampedApiParams(params, "astlGetMetricSamplesOnTarget");
 
     MetricSamplesRequest request;
     if (status == ASTL_STATUS_SUCCESS) {
@@ -3280,8 +3345,7 @@ auto PopulateTimeWeightedMetricStatistics(const MetricStatisticsRequest& request
 auto astlGetMetricStatisticsOnTarget(const astl_get_metric_statistics_on_target_params_t* params) noexcept
     -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        status = ValidateApiParams(params);
+    auto status = ValidateApiParams(params);
 
     MetricStatisticsRequest request;
     if (status == ASTL_STATUS_SUCCESS) {
@@ -3353,8 +3417,7 @@ auto ComputeDiscreteHistogram(astl_target_handle_t target_handle, astl_metric_ha
 auto astlGetMetricDiscreteHistogramBinCountOnTarget(
     const astl_get_metric_discrete_histogram_bin_count_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -3390,8 +3453,7 @@ auto astlGetMetricDiscreteHistogramBinCountOnTarget(
 auto astlGetMetricDiscreteHistogramOnTarget(
     const astl_get_metric_discrete_histogram_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    const auto                  params_status = ValidateApiParams(params);
+    const auto params_status = ValidateApiParams(params);
     if (params_status != ASTL_STATUS_SUCCESS) {
       return params_status;
     }
@@ -3525,8 +3587,7 @@ auto CropSamplesOnAllTargets(astl::Orchestrator& orchestrator, std::span<const a
 
 auto astlCropSamplesOnTarget(const astl_crop_samples_on_target_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        status = ValidateApiParams(params);
+    auto status = ValidateApiParams(params);
 
     CropSamplesOnTargetRequest request;
     if (status == ASTL_STATUS_SUCCESS) {
@@ -3553,8 +3614,7 @@ auto astlCropSamplesOnTarget(const astl_crop_samples_on_target_params_t* params)
 
 auto astlCropSamples(const astl_crop_samples_params_t* params) noexcept -> astl_status_code {
   return RunPublicApi([&]() noexcept -> astl_status_code {
-    std::lock_guard<std::mutex> api_lock{GetCApiMutex()};
-    auto                        status = ValidateApiParams(params);
+    auto status = ValidateApiParams(params);
 
     CropSamplesRequest request;
     if (status == ASTL_STATUS_SUCCESS) {

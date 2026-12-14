@@ -241,7 +241,7 @@ class ResidencyMetric : public DeltaMetric {
   astl_status_code SinkOrderedStateSamples();
 
   // Logger for residency summaries
-  astl::Logger _residency_summary_logger{astl::LogLevel::Info, false /* Console logging disabled */,
+  astl::Logger _residency_summary_logger{ASTL_LOG_LEVEL_INFO, false /* Console logging disabled */,
                                          false /* No default formatting */, "residency_summary.log"};
 };
 

@@ -32,10 +32,10 @@ class ClockTestTarget : public TestTargetBase {
 
 struct ClockConfigurationFixture {
   using State = astl::Orchestrator::TargetCollectionState;
-  EnvVarGuard   perfetto{astl::EnvVar::ASTL_OUTPUT_PERFETTO, ""};
-  EnvVarGuard   interval_csv{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, ""};
-  EnvVarGuard   summary_csv{astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, ""};
-  TempFileGuard cache{
+  ScopedOption<std::string> perfetto{astl::RuntimeOptions().perfetto_path, ""};
+  ScopedOption<std::string> interval_csv{astl::RuntimeOptions().interval_csv_path, ""};
+  EnvVarGuard               summary_csv{astl::EnvVar::ASTL_OUTPUT_SUMMARY_CSV, ""};
+  TempFileGuard             cache{
       std::filesystem::temp_directory_path() /
       ("astl-config-clock-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
   std::vector<std::unique_ptr<trompeloeil::expectation>>      expectations;

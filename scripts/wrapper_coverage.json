@@ -420,6 +420,16 @@
         "symbol": "SaveCollection"
       }
     },
+    "astlInitialize": {
+      "python": {
+        "mode": "wrapped",
+        "symbol": "initialize"
+      },
+      "go": {
+        "mode": "wrapped",
+        "symbol": "Initialize"
+      }
+    },
     "astlLoadCollection": {
       "python": {
         "mode": "wrapped",
@@ -522,6 +532,16 @@
     }
   },
   "enum_coverage": {
+    "astl_log_level_t": {
+      "python": {
+        "mode": "wrapped",
+        "symbol": "LogLevel"
+      },
+      "go": {
+        "mode": "wrapped",
+        "symbol": "LogLevel"
+      }
+    },
     "astl_status_code": {
       "python": { "mode": "wrapped", "symbol": "Status" },
       "go": { "mode": "wrapped", "symbol": "Status" }

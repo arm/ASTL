@@ -189,6 +189,7 @@ void Run() {
 
 int main() {
   try {
+    Check(astlInitialize(nullptr), "astlInitialize");
     Run();
     return 0;
   } catch (const std::exception& error) {

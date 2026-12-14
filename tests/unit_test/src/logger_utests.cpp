@@ -12,69 +12,6 @@
 #include "astl_logger.hpp"
 #include "orchestrator/orchestrator.hpp"
 
-/* Test environment variable related utility functions
- */
-TEST_CASE("environment variables", "[env_var]") {
-  std::string logfile_name = "logger_test1.log";
-
-  // Log file name environment variable
-  SECTION("Set logname environment variable") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-    REQUIRE(astl::GetEnvVar(astl::EnvVar::ASTL_LOG_NAME) == logfile_name);
-  }
-
-  // Log level environement variable
-  SECTION("Set loglevel environment variable") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_LEVEL, "trace");
-    REQUIRE(astl::GetEnvVar(astl::EnvVar::ASTL_LOG_LEVEL) == "trace");
-  }
-
-  // Log console environement variable
-  SECTION("Set console environement variable to 0") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_CONSOLE) == false);
-  }
-  SECTION("Set console environement variable to no") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_CONSOLE, "no");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_CONSOLE) == false);
-  }
-  SECTION("Set console environement variable to false") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_CONSOLE, "false");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_CONSOLE) == false);
-  }
-
-  SECTION("Set console environement variable to off") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_CONSOLE, "off");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_CONSOLE) == false);
-  }
-  SECTION("Set console environement variable to true") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_CONSOLE, "true");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_CONSOLE) == true);
-  }
-
-  // Source location environment variable
-  SECTION("Set source location environment variable to 0") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "0");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC) == false);
-  }
-  SECTION("Set source location environment variable to no") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "no");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC) == false);
-  }
-  SECTION("Set source location environment variable to false") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "false");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC) == false);
-  }
-  SECTION("Set source location environment variable to off") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "off");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC) == false);
-  }
-  SECTION("Set source location environment variable to true") {
-    EnvVarGuard modified_env_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "true");
-    REQUIRE(astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_SOURCE_LOC) == true);
-  }
-}
-
 /* Test random number generator
  */
 TEST_CASE("random number", "[rand_num]") {
@@ -89,13 +26,10 @@ TEST_CASE("random number", "[rand_num]") {
  */
 class LoggerScopedTest {
  public:
-  LoggerScopedTest(const std::string &log_name, const std::string &log_level, bool log_console, bool source_loc)
+  LoggerScopedTest(const std::string &log_name, astl_log_level_t log_level, bool log_console, bool source_loc)
       : logfile_name{log_name},
-        modified_logname_var{astl::EnvVar::ASTL_LOG_NAME, log_name},
-        modified_loglevel_var{astl::EnvVar::ASTL_LOG_LEVEL, log_level},
-        modified_logconsole_var{astl::EnvVar::ASTL_LOG_CONSOLE, std::to_string(static_cast<int>(log_console))},
-        modified_srcloc_var{astl::EnvVar::ASTL_LOG_SOURCE_LOC, std::to_string(static_cast<int>(source_loc))},
-        logger{std::make_shared<astl::Logger>()} {}
+        modified_srcloc_var{astl::RuntimeOptions().log_source_location, source_loc},
+        logger{std::make_shared<astl::Logger>(log_level, log_console, false, log_name, "ASTL")} {}
 
   LoggerScopedTest(const LoggerScopedTest &)                = delete;
   LoggerScopedTest &operator=(const LoggerScopedTest &)     = delete;
@@ -141,10 +75,7 @@ class LoggerScopedTest {
   std::ifstream logfile;
   std::string   logfile_name;
 
-  EnvVarGuard                   modified_logname_var;
-  EnvVarGuard                   modified_loglevel_var;
-  EnvVarGuard                   modified_logconsole_var;
-  EnvVarGuard                   modified_srcloc_var;
+  ScopedOption<bool>            modified_srcloc_var;
   std::shared_ptr<astl::Logger> logger;
 };
 
@@ -153,7 +84,7 @@ class LoggerScopedTest {
  */
 TEST_CASE("Logger log level trace tests", "[trace]") {
   std::string logfile_name = "trace_test.log";
-  std::string log_level    = "trace";
+  const auto  log_level    = ASTL_LOG_LEVEL_TRACE;
   bool        log_console  = false;
   bool        source_loc   = false;
 
@@ -230,7 +161,7 @@ TEST_CASE("Logger log level trace tests", "[trace]") {
  */
 TEST_CASE("Logger log level critical tests", "[critcal]") {
   std::string logfile_name = "critical_test.log";
-  std::string log_level    = "critical";
+  const auto  log_level    = ASTL_LOG_LEVEL_CRITICAL;
   bool        log_console  = false;
   bool        source_loc   = false;
 
@@ -286,7 +217,7 @@ TEST_CASE("Logger log level critical tests", "[critcal]") {
 
 TEST_CASE("Logger with source location", "[src_loc]") {
   std::string logfile_name = "src_loc_test.log";
-  std::string log_level    = "trace";
+  const auto  log_level    = ASTL_LOG_LEVEL_TRACE;
   bool        log_console  = false;
   bool        source_loc   = true;
 
@@ -390,12 +321,8 @@ TEST_CASE("Logger with source location", "[src_loc]") {
 
 TEST_CASE("Logger custom component tag", "[logger_component_tag]") {
   const std::string logfile_name = "custom_component_tag_test.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "info");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
-  EnvVarGuard       modified_srcloc_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "0");
 
-  astl::Logger logger(astl::LogLevel::Info, false, true, logfile_name, "ATX");
+  astl::Logger logger(ASTL_LOG_LEVEL_INFO, false, true, logfile_name, "ATX");
   logger.LogInfo("Tagged message");
 
   std::ifstream logfile(logfile_name);
@@ -412,14 +339,10 @@ TEST_CASE("Logger custom component tag", "[logger_component_tag]") {
 
 TEST_CASE("Formatted loggers append to shared file", "[logger_append_shared_file]") {
   const std::string logfile_name = "shared_component_tag_test.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "info");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
-  EnvVarGuard       modified_srcloc_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "0");
 
   {
-    astl::Logger astl_logger(astl::LogLevel::Info, false, true, logfile_name, "ASTL");
-    astl::Logger atx_logger(astl::LogLevel::Info, false, true, logfile_name, "ATX");
+    astl::Logger astl_logger(ASTL_LOG_LEVEL_INFO, false, true, logfile_name, "ASTL");
+    astl::Logger atx_logger(ASTL_LOG_LEVEL_INFO, false, true, logfile_name, "ATX");
     astl_logger.LogInfo("First message");
     atx_logger.LogInfo("Second message");
   }
@@ -439,14 +362,10 @@ TEST_CASE("Formatted loggers append to shared file", "[logger_append_shared_file
 
 TEST_CASE("Formatted logger creates file only after an emitted message", "[logger_lazy_file_creation]") {
   const std::string logfile_name = "lazy_component_tag_test.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "critical");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
-  EnvVarGuard       modified_srcloc_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "0");
 
   std::filesystem::remove(logfile_name);
 
-  astl::Logger logger(astl::LogLevel::Critical, false, true, logfile_name, "ASTL");
+  astl::Logger logger(ASTL_LOG_LEVEL_CRITICAL, false, true, logfile_name, "ASTL");
   REQUIRE_FALSE(std::filesystem::exists(logfile_name));
 
   logger.LogInfo("Filtered message");
@@ -468,43 +387,32 @@ TEST_CASE("Formatted logger creates file only after an emitted message", "[logge
 
 TEST_CASE("Default logger does not create a log file unless logging is enabled", "[logger_disabled_by_default]") {
   const std::string logfile_name = "disabled_default_logger_test.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
 
   std::filesystem::remove(logfile_name);
 
-  astl::Logger logger(astl::kDefaultLogLevel, astl::kDefaultLogConsole, astl::kDefaultFormatting, astl::kDefaultLogName,
-                      "ASTL");
+  astl::Logger logger(astl::kDefaultLogLevel, astl::kDefaultLogConsole, astl::kDefaultFormatting, logfile_name, "ASTL");
   logger.LogCritical("Logging is not enabled");
 
   REQUIRE_FALSE(std::filesystem::exists(logfile_name));
 }
 
-TEST_CASE("ASTL_LOG_LEVEL OFF does not create a log file", "[logger_disabled_by_environment]") {
+TEST_CASE("An explicit OFF log level does not create a log file", "[logger_disabled_by_environment]") {
   const std::string logfile_name = "disabled_environment_logger_test.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "OFF");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "0");
 
   std::filesystem::remove(logfile_name);
 
-  astl::Logger logger(astl::LogLevel::Warning, false, true, astl::kDefaultLogName, "ASTL");
+  astl::Logger logger(ASTL_LOG_LEVEL_OFF, false, true, logfile_name, "ASTL");
   logger.LogCritical("Logging is explicitly disabled");
 
   REQUIRE_FALSE(std::filesystem::exists(logfile_name));
 }
 
-TEST_CASE("Unformatted writer logger ignores logging env file override", "[logger_writer_ignores_env]") {
+TEST_CASE("Unformatted writer logger ignores the configured logging destination", "[logger_writer_ignores_env]") {
   const std::string env_logfile_name    = "shared_logging_destination.log";
   const std::string writer_logfile_name = "writer_output_destination.log";
-  EnvVarGuard       modified_logname_var(astl::EnvVar::ASTL_LOG_NAME, env_logfile_name);
-  EnvVarGuard       modified_loglevel_var(astl::EnvVar::ASTL_LOG_LEVEL, "info");
-  EnvVarGuard       modified_logconsole_var(astl::EnvVar::ASTL_LOG_CONSOLE, "1");
-  EnvVarGuard       modified_srcloc_var(astl::EnvVar::ASTL_LOG_SOURCE_LOC, "1");
 
   {
-    astl::Logger writer_logger(astl::LogLevel::Info, false, false, writer_logfile_name, "WRITER");
+    astl::Logger writer_logger(ASTL_LOG_LEVEL_INFO, false, false, writer_logfile_name, "WRITER");
     writer_logger.Write("writer line");
   }
 

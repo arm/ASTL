@@ -82,6 +82,7 @@ import (
 )
 
 func main() {
+    if err := astl.Initialize(nil); err != nil { panic(err) }
 	fmt.Println("ASTL version:", astl.VersionString())
 
 	targets, err := astl.GetTargets()
@@ -97,6 +98,8 @@ func main() {
 ```
 
 ## Runtime configuration
+
+To enable warning and more severe messages, pass `&astl.InitializeOptions{LogLevel: astl.LogLevelWarn}` to `astl.Initialize`. The zero value disables logging.
 
 The native library uses one configuration source: `ASTL_CONFIG_DIR` when set,
 otherwise `config/` beside the loaded library (or executable for static linking),

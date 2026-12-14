@@ -28,6 +28,8 @@ struct CollectorSelection {
 
 /** @brief Overall configuration for the ASTL library */
 struct AstlConfiguration {
+  std::filesystem::path temp_dir;
+
   /** @brief Path to SCMI Sysfs. Defaults to /sys/fs/arm_telemetry,
    * but can be overridden with env var ASTL_SCMI_SYSFS_TELEMETRY_ROOT
    */

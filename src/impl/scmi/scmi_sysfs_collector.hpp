@@ -131,7 +131,7 @@ class ScmiSysfsCollector : public ICollector {
        _previous_timestamps;            //!< Track previous raw_tick per data event ID. Guarded by _collection_mutex.
   bool _holds_process_lock_ref{false};  //!< True when this collector instance has retained one shared lock reference.
   //!< When true, use CLOCK_MONOTONIC_RAW instead of the SCMI hardware counter for all sample timestamps.
-  //!< This defaults to false and can be enabled by setting ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS. tstamp_enable is
+  //!< Set ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS before initialization to enable this. tstamp_enable is
   //!< not written in this mode.
   bool _use_software_clock_timestamps{false};  //!< Guarded by _collection_mutex.
 
@@ -405,7 +405,7 @@ auto ScmiSysfsCollector<FileInterfaceT>::ConfigureCollection(CollectionConfigura
   if (_collection_state == CollectionState::CONFIGURED) {
     RollbackConfigurationState("ConfigureCollection replacement");
   }
-  _use_software_clock_timestamps = IsEnvVarSet(EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS);
+  _use_software_clock_timestamps = astl::RuntimeOptions().scmi_software_timestamps;
   ASTL_LOG_INFO("ScmiSysfsCollector: use_software_clock_timestamps={}", _use_software_clock_timestamps);
   if (_use_software_clock_timestamps) {
     ASTL_LOG_WARNING("ScmiSysfsCollector: using software timer clock for timestamps");

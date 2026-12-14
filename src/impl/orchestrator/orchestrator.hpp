@@ -22,6 +22,7 @@
 #include "common/collection_lifecycle.hpp"
 #include "common/i_processed_sample_sink.hpp"
 #include "common/i_raw_sample_sink.hpp"
+#include "config/astl_configuration.hpp"
 #include "metric/i_counter.hpp"
 #include "metric/i_metric_manager.hpp"
 #include "output/i_output_manager.hpp"
@@ -116,23 +117,19 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
                                  std::unique_ptr<IMetricManager>    metric_manager,
                                  std::unique_ptr<IOutputManager> output_manager, fs::path cache_dir_path) -> void;
 
-  /**
-   * @brief Return a reference to the single Orchestrator instance
-   *        If one hasn't been constructed yet, a default one with no collectors,
-   *        metrics, or targets will be created in a thread-safe way.
-   *
-   * @return a reference to an owning pointer to Orchestrator. Will return nullptr before InitializeInstance is called
-   */
+  void               SetConfiguration(const AstlConfiguration &configuration) { configuration_ = configuration; }
+  [[nodiscard]] auto GetConfiguration() const -> const astl::compat::optional<AstlConfiguration> & {
+    return configuration_;
+  }
+
+  /** Retrieve the runtime published after successful initialization. */
   static auto GetInstance() noexcept
       -> astl::compat::expected<std::reference_wrapper<std::unique_ptr<Orchestrator>>, astl_status_code>;
-  /**
-   * @brief Returns true if the global Orchestrator instance has been explicitly initialized.
-   *
-   * Unlike GetInstance(), this function will NOT attempt lazy construction. It is used by the
-   * C API wrapper layer to gate lifecycle operations that require prior
-   * `Orchestrator::GetInstance()` invocation.
-   */
-  static auto IsInitialized() -> bool { return instance_ != nullptr; }
+  static auto PublishInstance(std::unique_ptr<Orchestrator> runtime) -> void;
+  static auto IsInitialized() -> bool {
+    std::scoped_lock lock(GetMutex());
+    return instance_ != nullptr;
+  }
 
   /**
    * @brief Destroy the current singleton instance, if any.
@@ -577,7 +574,7 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    * @brief Emit a Perfetto trace of all processed samples if requested via environment variable.
    *
    * Logic:
-   *  - Checks ASTL_OUTPUT_PERFETTO (empty -> no-op).
+   *  - Checks perfetto_path (empty -> no-op).
    *  - Ensures one-time emission (subsequent StopCollection calls won't rewrite).
    *  - Uses OutputManager to dispatch with OutputType::PERFETTO (writer instantiated lazily there).
    *  - Non-blocking: any failure logged and ignored (overall StopCollection still returns success unless
@@ -589,7 +586,7 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    * @brief Emit an Interval CSV of all processed samples if requested via environment variable.
    *
    * Logic:
-   *  - Checks ASTL_OUTPUT_INTERVAL_CSV (empty -> no-op).
+   *  - Checks interval_csv_path (empty -> no-op).
    *  - Ensures one-time emission (subsequent StopCollection calls won't rewrite).
    *  - Uses OutputManager to dispatch with OutputType::INTERVAL_CSV (writer instantiated lazily there).
    *  - Non-blocking: any failure logged and ignored (overall StopCollection still returns success unless
@@ -653,8 +650,9 @@ class Orchestrator : public IRawSampleSink, public IProcessedSampleSink {
    *
    * Guards `instance_` construction/teardown paths used by InitializeInstance/GetInstance/ResetInstance.
    */
-  static auto                          GetMutex() -> std::mutex &;
-  static std::unique_ptr<Orchestrator> instance_;  // singleton instance pointer
+  static auto                               GetMutex() -> std::mutex &;
+  static std::unique_ptr<Orchestrator>      instance_;       // singleton instance pointer
+  astl::compat::optional<AstlConfiguration> configuration_;  // Snapshot used to rebuild the runtime for replay.
   // Per-target collection lifecycle tracking (see public Doxygen block for semantics)
   std::unordered_map<const ITarget *, TargetCollectionState> _target_collection_states;  // lifecycle state per target
   std::unordered_map<const ITarget *, std::chrono::steady_clock::time_point>

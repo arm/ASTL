@@ -119,8 +119,7 @@ def _save_load_roundtrip():
 
 
 def main():
-    config = os.environ.get("ASTL_CONFIG")
-    astl.initialize(config)
+    astl.initialize()
     ver = astl.version()
     print(f"ASTL version: {ver[-1]}")
 

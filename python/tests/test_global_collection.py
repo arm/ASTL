@@ -28,6 +28,7 @@ import sys
 import astl
 
 kind, uncached = sys.argv[1], sys.argv[2] == '1'
+astl.initialize()
 targets = astl.get_targets()
 assert len(targets) == 1 and targets[0].name == 'sysutil', targets
 target = targets[0]

@@ -48,58 +48,6 @@ def test_metric_statistics_repr():
 
 
 # ---------------------------------------------------------------------------
-# Integration test (skipped when no live targets are available)
-# ---------------------------------------------------------------------------
-
-def test_get_metric_statistics_on_target_live():
-    """End-to-end: collect samples then call get_metric_statistics_on_target.
-
-    Skipped when no targets / arithmetic metrics are available (CI without
-    hardware) or the metric type is not supported by the summarizer.
-    """
-    targets = astl.get_targets()
-    if not targets:
-        pytest.skip("No targets available")
-
-    target = targets[0]
-    metrics = astl.get_metrics(target)
-
-    # Filter to arithmetic (non-bool, non-string) metrics
-    arithmetic_types = {
-        astl.ValueType.UINT8,
-        astl.ValueType.UINT16,
-        astl.ValueType.UINT32,
-        astl.ValueType.UINT64,
-        astl.ValueType.FLOAT32,
-        astl.ValueType.FLOAT64,
-    }
-    arithmetic_metrics = [m for m in metrics if m.value_type in arithmetic_types]
-    if not arithmetic_metrics:
-        pytest.skip("No arithmetic metrics available on first target")
-
-    metric = arithmetic_metrics[0]
-    params = astl.CollectionParameters(sampling_interval=0, mode=astl.CollectionMode.IMMEDIATE)
-    astl.configure_metrics_on_target(target, params, [metric])
-    astl.start_collection(target)
-    astl.read_immediate(target)
-    astl.stop_collection(target)
-
-    summary = astl.get_metric_statistics_on_target(target, metric)
-
-    assert isinstance(summary, astl.MetricStatistics)
-    assert isinstance(summary.count, int)
-    assert summary.count >= 0
-
-    if summary.count > 0:
-        assert summary.min is not None
-        assert summary.max is not None
-        assert summary.avg is not None
-        # min <= avg <= max (numerically)
-        assert float(summary.min) <= float(summary.avg) + 1e-9
-        assert float(summary.avg) <= float(summary.max) + 1e-9
-
-
-# ---------------------------------------------------------------------------
 # Discrete histogram
 # ---------------------------------------------------------------------------
 

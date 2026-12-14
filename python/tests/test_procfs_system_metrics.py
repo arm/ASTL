@@ -21,12 +21,21 @@ def test_procfs_system_metric_collection(tmp_path, swap_total, swap_free):
     (proc / "stat").write_text("cpu 1 0 1 10 2 0 0 0\ncpu0 1 0 1 10 2 0 0 0\nctxt 123\n")
     (proc / "vmstat").write_text("pgfault 100\npgmajfault 3\n")
     code = """
-import astl
 import math
+import os
 import sys
+
+import astl
+
 total, free = map(int, sys.argv[1:])
 assert astl.Units.BYTESPERSEC == 14
 assert astl.Units.COUNTPERSEC == 15
+os.mkdir("first")
+astl.initialize(output_dir="first")
+os.environ["ASTL_OUTPUT_PERFETTO"] += ".changed"
+os.environ["ASTL_OUTPUT_INTERVAL_CSV"] = "changed.csv"
+os.environ["ASTL_OUTPUT_SUMMARY_CSV"] = "summary.csv"
+os.environ["ASTL_LOG_RAW_SAMPLES"] = "off"
 target = next(t for t in astl.get_targets() if t.name == 'sysutil')
 metrics = {m.name: m for m in astl.get_metrics(target)}
 selected = [metrics[n] for n in ('swap.used', 'swap.occupancy', 'vm.page_faults', 'scheduler.context_switches')]
@@ -42,7 +51,45 @@ try:
         assert math.isclose(samples[0][1], expected[metric.name], rel_tol=1e-12)
 finally:
     astl.stop_collection(target)
+for metric in selected:
+    summary = astl.get_metric_statistics_on_target(target, metric)
+    assert isinstance(summary, astl.MetricStatistics)
+    assert summary.count == 1, (metric.name, summary)
+    for value in (summary.min, summary.max):
+        assert math.isclose(value, expected[metric.name], rel_tol=1e-12), (metric.name, summary)
+    assert summary.avg == round(expected[metric.name], 2), (metric.name, summary)
+# Reopening the same raw log would truncate the readings from the first collection.
+os.environ["ASTL_LOG_RAW_SAMPLES"] = "1"
+try:
+    astl.initialize(temp_dir="missing", output_dir="first")
+except astl.ASTLError as error:
+    assert error.code == astl.Status.FILE_ERROR, error
+else:
+    raise AssertionError("initialization with a missing temporary directory succeeded")
+os.environ["ASTL_LOG_RAW_SAMPLES"] = "off"
+os.mkdir("second")
+astl.initialize(output_dir="second")
 """
-    subprocess.run([sys.executable, "-c", code, str(swap_total), str(swap_free)], check=True, env={**os.environ,
-                   "ASTL_CONFIG_DIR": str(root / "config"), "ASTL_PROCFS_ROOT": str(proc),
-                   "ASTL_COLLECTORS": "procfs"}, timeout=60)
+    trace = tmp_path / "trace.json"
+    subprocess.run(
+        [sys.executable, "-c", code, str(swap_total), str(swap_free)],
+        check=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "ASTL_COLLECTORS": "procfs",
+            "ASTL_OUTPUT_INTERVAL_CSV": "interval.csv",
+            "ASTL_LOG_RAW_SAMPLES": "1",
+            "ASTL_OUTPUT_PERFETTO": str(trace),
+            "ASTL_CONFIG_DIR": str(root / "config"),
+            "ASTL_PROCFS_ROOT": str(proc),
+        },
+        timeout=60,
+    )
+    assert "swap.used" in (tmp_path / "summary.csv").read_text()
+    assert trace.stat().st_size > 0
+    assert not (tmp_path / "trace.json.changed").exists()
+    assert "swap.used on sysutil" in (tmp_path / "first" / "interval.csv").read_text()
+    assert not (tmp_path / "first" / "changed.csv").exists()
+    assert "swap.used" in (tmp_path / "first" / "raw_samples.csv").read_text()
+    assert not (tmp_path / "second" / "raw_samples.csv").exists()

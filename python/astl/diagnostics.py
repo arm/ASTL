@@ -21,8 +21,9 @@ import importlib
 import os
 
 try:
-    from . import version, get_targets
+    from . import version, get_targets, initialize
 except Exception:  # pragma: no cover - import failure path
+    initialize = None  # type: ignore
     version = None  # type: ignore
     get_targets = None  # type: ignore
 
@@ -46,12 +47,7 @@ class Diagnostics:
 def diagnostics() -> Diagnostics:
     """Collect a snapshot of runtime diagnostics.
 
-    Parameters
-    ----------
-    initialize_if_needed:
-        When True and the library may be uninitialized, perform a best-effort
-        ``initialize(None)`` so that target enumeration can succeed. Errors are
-        intentionally ignored—diagnostics collection must not raise.
+    Target count is available after the caller initializes telemetry.
     """
     astl_ver = None
     target_count = None
@@ -86,6 +82,11 @@ __all__ = ["diagnostics", "Diagnostics"]
 def diagnostics_cli():  # pragma: no cover - simple CLI interface
     """Console script entry point printing JSON diagnostics."""
     import json
+    if initialize is not None:
+        try:
+            initialize()
+        except Exception:
+            pass  # Keep host diagnostics available if runtime setup fails.
     d = diagnostics().to_dict()
     print(json.dumps(d, indent=2, sort_keys=True))
 

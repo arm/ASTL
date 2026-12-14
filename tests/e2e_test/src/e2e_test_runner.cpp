@@ -66,6 +66,10 @@ int main(int argc, char* argv[]) {
   std::cout << "ASTL E2E Test Suite (Catch2)\n";
   std::cout << "========================================\n";
 
+  if (astlInitialize(nullptr) != ASTL_STATUS_SUCCESS) {
+    std::cerr << astlGetLastStatusString() << "\n";
+    return 1;
+  }
   auto version = astlVersion();
   std::cout << "ASTL Version: " << version.major << "." << version.minor << "." << version.micro << "\n";
   std::cout << "TELEMETRY_ROOT: " << g_telemetry_root << "\n\n";

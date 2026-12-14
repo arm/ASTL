@@ -62,6 +62,11 @@ METRIC_IDENTIFIER_SUFFIXES = (
     "STATUS",
 )
 
+GO_LOG_LEVEL_CONSTANTS = {
+    f"LogLevel{name.title()}": f"ASTL_LOG_LEVEL_{name}"
+    for name in ("UNKNOWN", "OFF", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "CRITICAL", "DEFAULT")
+}
+
 GO_VALUE_TYPE_CONSTANTS = {
     "ValueUnknown": "ASTL_VALUE_UNKNOWN",
     "ValueUInt8": "ASTL_VALUE_UINT8",
@@ -172,6 +177,7 @@ def go_enum_specs() -> list[tuple[str, dict[str, str], str, str, str]]:
             "astl_status_code",
             "ASTL_STATUS_",
         ),
+        ("LogLevel", GO_LOG_LEVEL_CONSTANTS, "LogLevel", "astl_log_level_t", "ASTL_LOG_LEVEL_"),
         ("ValueType", GO_VALUE_TYPE_CONSTANTS, "ValueType", "astl_value_type_t", "ASTL_VALUE_"),
         ("CounterType", GO_COUNTER_TYPE_CONSTANTS, "CounterType", "astl_counter_type_t", "ASTL_COUNTER_TYPE_"),
         ("MetricType", GO_METRIC_TYPE_CONSTANTS, "MetricType", "astl_metric_type_t", "ASTL_METRIC_"),
@@ -720,6 +726,7 @@ def print_success_summary(c_functions: list[str]) -> None:
         ("Public C status codes mirrored in Python and Go", len(extract_c_statuses())),
         ("Python MetricIdentifier constants mirrored", len(PYTHON_METRIC_IDENTIFIER_CONSTANTS)),
         ("Go Status constants mirrored", len(extract_c_statuses())),
+        ("Go LogLevel constants mirrored", len(GO_LOG_LEVEL_CONSTANTS)),
         ("Go ValueType constants mirrored", len(GO_VALUE_TYPE_CONSTANTS)),
         ("Go CounterType constants mirrored", len(GO_COUNTER_TYPE_CONSTANTS)),
         ("Go MetricType constants mirrored", len(GO_METRIC_TYPE_CONSTANTS)),

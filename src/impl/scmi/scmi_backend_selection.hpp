@@ -17,7 +17,7 @@ namespace astl {
 /**
  * @brief User-selected SCMI telemetry backend preference.
  *
- * The preference is derived from ASTL_SCMI_INTERFACE and is used by topology,
+ * The preference is derived from scmi_interface and is used by topology,
  * metric availability, and collector construction to consistently choose
  * between the legacy sysfs interface and the SCMI telemetry ioctl interface.
  */
@@ -33,7 +33,7 @@ enum class ScmiBackendPreference {
 };
 
 /**
- * @brief Reads ASTL_SCMI_INTERFACE and converts it into a backend preference.
+ * @brief Reads the captured ASTL_SCMI_INTERFACE setting and converts it into a backend preference.
  *
  * Accepted values are "auto", "ioctl", "iocl", and "sysfs". An unset variable
  * or unknown value resolves to ScmiBackendPreference::AUTO.
@@ -41,7 +41,7 @@ enum class ScmiBackendPreference {
  * @return The SCMI backend preference requested by the environment.
  */
 inline auto GetScmiBackendPreference() -> ScmiBackendPreference {
-  std::string value = GetEnvVar(EnvVar::ASTL_SCMI_INTERFACE);
+  std::string value = astl::RuntimeOptions().scmi_interface;
   std::ranges::transform(value, value.begin(),
                          [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
 

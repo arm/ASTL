@@ -325,8 +325,8 @@ TEST_CASE("Windows CPU API errors propagate without producing a value", "[window
 }
 
 TEST_CASE("Windows PDH collector allowlist follows build availability", "[windows_pdh_collector]") {
-  EnvVarGuard selected(astl::EnvVar::ASTL_COLLECTORS, "windows_pdh");
-  const auto  configuration = astl::AstlConfiguration::CreateConfiguration();
+  ScopedOption selected(astl::RuntimeOptions().collectors, "windows_pdh");
+  const auto   configuration = astl::AstlConfiguration::CreateConfiguration();
 #if defined(ASTL_INCLUDE_WINDOWS_PDH)
   REQUIRE(configuration.has_value());
   CHECK(configuration->collectors.IsEnabled(astl::CollectorType::WINDOWS_PDH));
@@ -377,8 +377,8 @@ TEST_CASE("Saved Windows topology and metrics can be loaded without a native col
 
 #if defined(ASTL_INCLUDE_WINDOWS_PDH)
 TEST_CASE("Windows live discovery connects target metric and collector builders", "[windows_pdh_native]") {
-  EnvVarGuard selected(astl::EnvVar::ASTL_COLLECTORS, "windows_pdh");
-  auto        configuration = astl::AstlConfiguration::CreateConfiguration();
+  ScopedOption selected(astl::RuntimeOptions().collectors, "windows_pdh");
+  auto         configuration = astl::AstlConfiguration::CreateConfiguration();
   REQUIRE(configuration.has_value());
   auto topology = astl::BuildTopologyManager(*configuration, astl::compat::nullopt);
   REQUIRE(topology.has_value());

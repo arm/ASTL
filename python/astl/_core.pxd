@@ -53,6 +53,7 @@ cdef extern from "astl/astl_errors.h":
         ASTL_STATUS_PAUSE_UNSUPPORTED
         ASTL_STATUS_NO_NEW_SAMPLE
         ASTL_STATUS_SAMPLE_DROPPED
+        ASTL_STATUS_NOT_INITIALIZED
         ASTL_STATUS_RESUME_UNSUPPORTED
         ASTL_STATUS_INTERNAL_ERROR
     ctypedef int astl_status_code
@@ -69,6 +70,27 @@ cdef extern from "astl/astl_version.h":
     astl_version_t astlVersion()
 
 cdef extern from "astl/astl_telemetry.h":
+    ctypedef enum astl_log_level_t:
+        ASTL_LOG_LEVEL_UNKNOWN
+        ASTL_LOG_LEVEL_OFF
+        ASTL_LOG_LEVEL_TRACE
+        ASTL_LOG_LEVEL_DEBUG
+        ASTL_LOG_LEVEL_INFO
+        ASTL_LOG_LEVEL_WARN
+        ASTL_LOG_LEVEL_ERROR
+        ASTL_LOG_LEVEL_CRITICAL
+        ASTL_LOG_LEVEL_DEFAULT
+
+    ctypedef struct astl_initialize_params_t:
+        size_t size
+        uint32_t flags
+        const char* temp_dir
+        const char* output_dir
+        astl_log_level_t log_level
+        const char* log_name
+        bint log_console
+    int astlInitialize(const astl_initialize_params_t* params)
+
     cdef struct _astl_target_props_t:
         size_t size
         const void* handle

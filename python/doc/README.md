@@ -141,7 +141,8 @@ See samples (now under the installed package tree for convenience):
 The `Session` context manager simplifies configure/start/stop and polling:
 
 ```python
-from astl import Session, get_targets, get_counters
+from astl import Session, get_targets, get_counters, initialize
+initialize()
 targets = get_targets()
 if targets:
  t = targets[0]
@@ -150,7 +151,6 @@ if targets:
   target=t,
   counters=counters,
   interval_us=1000,
-  auto_initialize=False,
  ) as sess:
   snap = sess.poll_once()
   print("Snapshot counters:", {k: v[-1:] for k, v in snap['counters'].items()})
@@ -160,6 +160,7 @@ if targets:
 
 ```python
 import astl
+astl.initialize()
 
 # Save current in-memory session state to a .astl archive
 astl.save_collection("/tmp/session.astl")
@@ -176,6 +177,7 @@ needed, or to reduce memory before running summary / histogram APIs.
 
 ```python
 import astl
+astl.initialize()
 
 # Crop all targets: keep only samples in [2_000_000_000, 5_000_000_000] ns
 astl.crop_samples(start_ts=2_000_000_000, end_ts=5_000_000_000)
@@ -268,6 +270,7 @@ See `python/samples/astl_demo.py` for a minimal end-to-end flow, including
 
 ```python
 import astl
+astl.initialize()
 print("Version:", astl.version())
 
 targets = astl.get_targets()
@@ -308,7 +311,9 @@ unexpectedly, verify the native library was built (look for
 
 ## Runtime configuration
 
-The native library uses one configuration source: `ASTL_CONFIG_DIR` when set,
+To enable warning and more severe messages, call `astl.initialize(log_level=astl.LogLevel.WARN)`. The default is `astl.LogLevel.OFF`.
+
+The native library uses the directory specified by `ASTL_CONFIG_DIR` when set,
 otherwise `config/` beside the loaded library (or executable for static linking),
 otherwise bundled resources. Sources are not combined; OS-specific user and
 system config directories are not searched. Invalid selected configuration is

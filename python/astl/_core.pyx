@@ -5,6 +5,8 @@
 # distutils: language = c++
 # cython: language_level=3
 
+from enum import IntEnum
+
 from libc.stdint cimport uint32_t
 from libc.stddef cimport size_t
 from libc.stdlib cimport calloc, free
@@ -21,6 +23,37 @@ cdef class ASTLError(Exception):
             if detail_msg and detail_msg != msg:
                 msg = f"{msg}: {detail_msg}"
         super().__init__(msg)
+
+
+class LogLevel(IntEnum):
+    UNKNOWN = ASTL_LOG_LEVEL_UNKNOWN
+    OFF = ASTL_LOG_LEVEL_OFF
+    TRACE = ASTL_LOG_LEVEL_TRACE
+    DEBUG = ASTL_LOG_LEVEL_DEBUG
+    INFO = ASTL_LOG_LEVEL_INFO
+    WARN = ASTL_LOG_LEVEL_WARN
+    ERROR = ASTL_LOG_LEVEL_ERROR
+    CRITICAL = ASTL_LOG_LEVEL_CRITICAL
+    DEFAULT = ASTL_LOG_LEVEL_DEFAULT
+
+def initialize(*, temp_dir: str = "", output_dir: str = "", log_level: LogLevel = LogLevel.OFF, log_name: str = "", log_console: bool = False) -> None:
+    """Initialize telemetry, replacing a settled runtime and its handles."""
+    cdef astl_initialize_params_t params = {}
+    params.size = sizeof(params)
+    params.flags = 0
+    cdef bytes temp_dir_bytes = temp_dir.encode()
+    params.temp_dir = temp_dir_bytes
+    cdef bytes output_dir_bytes = output_dir.encode()
+    params.output_dir = output_dir_bytes
+    if not isinstance(log_level, LogLevel):
+        raise TypeError("log_level must be an astl.LogLevel")
+    params.log_level = <astl_log_level_t><int>log_level
+    cdef bytes log_name_bytes = log_name.encode()
+    params.log_name = log_name_bytes
+    params.log_console = log_console
+    cdef int status = astlInitialize(&params)
+    if status:
+        raise ASTLError(status)
 
 cdef class Target:
     cdef public object name
@@ -192,6 +225,7 @@ class Status:
     RESUME_UNSUPPORTED = ASTL_STATUS_RESUME_UNSUPPORTED
     NO_NEW_SAMPLE = ASTL_STATUS_NO_NEW_SAMPLE
     SAMPLE_DROPPED = ASTL_STATUS_SAMPLE_DROPPED
+    NOT_INITIALIZED = ASTL_STATUS_NOT_INITIALIZED
     INTERNAL_ERROR = ASTL_STATUS_INTERNAL_ERROR
 
 from .exceptions import map_status_to_exception

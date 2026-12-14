@@ -275,7 +275,7 @@ TEST_CASE("Topology::ScmiPlugin scans real sysfs fixtures through backend select
   WriteTextFile(sysfs_root / "tlm-0" / "de_implementation_version", "CAFEBABECAFEBABECAFEBABEBEEF0000");
 
   SECTION("auto mode falls back to sysfs when no ioctl target is usable") {
-    EnvVarGuard backend_guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "auto");
+    ScopedOption backend_guard(astl::RuntimeOptions().scmi_interface, "auto");
 
     auto targets = astl::ScmiTopologyPlugin::ScanForTargets(configuration);
 
@@ -285,7 +285,7 @@ TEST_CASE("Topology::ScmiPlugin scans real sysfs fixtures through backend select
   }
 
   SECTION("forced sysfs mode skips ioctl discovery") {
-    EnvVarGuard backend_guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "sysfs");
+    ScopedOption backend_guard(astl::RuntimeOptions().scmi_interface, "sysfs");
 
     auto targets = astl::ScmiTopologyPlugin::ScanForTargets(configuration);
 
@@ -295,7 +295,7 @@ TEST_CASE("Topology::ScmiPlugin scans real sysfs fixtures through backend select
   }
 
   SECTION("forced ioctl mode does not fall back to sysfs") {
-    EnvVarGuard backend_guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "ioctl");
+    ScopedOption backend_guard(astl::RuntimeOptions().scmi_interface, "ioctl");
 
     auto targets = astl::ScmiTopologyPlugin::ScanForTargets(configuration);
 

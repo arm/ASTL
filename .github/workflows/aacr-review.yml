@@ -56,6 +56,7 @@ jobs:
     uses: Arm-Debug/devops-workflows/.github/workflows/aacr-review.yml@b0d4b727c8880fecac952378eedf2cadcc192348
     with:
       aacr_image_options: --user 1000:1000 --env AACR_COMMENT_TEMPLATE_FILE=.aacr/comment-template.md --env AACR_SUPPRESS_NO_ISSUES_COMMENT=1
+      aacr_jira_mcp_url: https://mcp-readonly.jira.arm.com/mcp
       aacr_review_mode: codex
       aacr_codex_model: gpt-5.6-sol
       aacr_review_dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
@@ -71,5 +72,6 @@ jobs:
       artifactory_user: "svc_its_ci@arm.com"
       pr_number: ${{ inputs.pr_number }}
     secrets:
+      jira_mcp_auth_token: ${{ secrets.ITS_JIRA_TOKEN }}
       openai_proxy_token_encryption_key: ${{ secrets.SPIFFE_SECRET_ENCRYPTION_KEY }}
       artifactory_token: ${{ secrets.ITS_ARTIFACTORY_ARM_KEY }}

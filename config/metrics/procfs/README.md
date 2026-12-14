@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 SCMI UUID, or `platform_lookup.json`. ASTL reads declarations directly from
 `$ASTL_CONFIG_DIR/metrics/procfs/*.json`. Deploy this directory and
 `config/groups/metric_groups.json`; no device-specific SCMI configuration is needed
-when `ASTL_COLLECTORS=procfs`.
+when `ASTL_COLLECTORS=procfs` at initialization.
 
 The definitions expose total, available, and used memory in bytes, memory
 utilization, and aggregate/per-core CPU utilization. Memory fields come from
@@ -185,7 +185,7 @@ requests, pushes to main, and scheduled runs, using the built native library and
 Python binding. It installs `procps` and `iproute2` for the independent OS tools.
 
 Run `just test debug` for native and language-binding validation. Run
-`ASTL_COLLECTORS=procfs .venv/bin/python scripts/procfs_smoke.py` for a live Linux
+`.venv/bin/python scripts/procfs_smoke.py` for a live Linux
 comparison against `ps`, `free`, `vmstat`, and (when installed) `ip -j -s link`.
 The smoke comparison allows for changes between independently sampled tools.
 Disk counters are bracketed with independent sysfs block statistics. If netlink

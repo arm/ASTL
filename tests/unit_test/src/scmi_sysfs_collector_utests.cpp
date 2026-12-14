@@ -21,7 +21,7 @@
 #  include <unistd.h>
 #endif
 
-#include "../include/scope"
+#include "astl_scope_exit.hpp"
 #include "astl_utils.hpp"
 
 namespace astl::test_hooks {
@@ -309,7 +309,8 @@ TEST_CASE("ScmiSysfsCollector returns internal error when process-lock temp dir 
   astl::ScmiSysfsCollector<MockFileInterface> collector(std::move(mock_file_interface));
 
   astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(true);
-  std::scope_exit reset_failure_flag([] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
+  astl::compat::scope_exit reset_failure_flag(
+      [] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
 
   REQUIRE(ASTL_STATUS_INTERNAL_ERROR == collector.ConfigureCollection(std::move(configuration)));
 }
@@ -336,7 +337,8 @@ TEST_CASE("ScmiSysfsCollector skips lock and write when SCMI value already match
   astl::ScmiSysfsCollector<MockFileInterface> collector(std::move(mock_file_interface));
 
   astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(true);
-  std::scope_exit reset_failure_flag([] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
+  astl::compat::scope_exit reset_failure_flag(
+      [] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
 
   REQUIRE(ASTL_STATUS_SUCCESS == collector.ConfigureCollection(std::move(configuration)));
 }
@@ -362,7 +364,8 @@ TEST_CASE("ScmiSysfsCollector skips non-writable SCMI writes", "[scmi_sysfs_coll
   astl::ScmiSysfsCollector<MockFileInterface> collector(std::move(mock_file_interface));
 
   astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(true);
-  std::scope_exit reset_failure_flag([] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
+  astl::compat::scope_exit reset_failure_flag(
+      [] { astl::test_hooks::SetForceScmiProcessLockTempDirFailureEnabled(false); });
 
   REQUIRE(ASTL_STATUS_SUCCESS == collector.ConfigureCollection(std::move(configuration)));
 }
@@ -378,7 +381,7 @@ TEST_CASE("ScmiSysfsCollector allows multiple collectors in one process", "[scmi
   PrepareProcessLockTestPaths(base_path_1, process_lock_path);
   PrepareProcessLockTestPaths(base_path_2, process_lock_path);
   astl::test_hooks::SetScmiProcessLockTempDirectoryOverride(process_lock_dir);
-  std::scope_exit reset_process_lock_dir_override(
+  astl::compat::scope_exit reset_process_lock_dir_override(
       [] { astl::test_hooks::SetScmiProcessLockTempDirectoryOverride({}); });
 
   auto make_operations = []() {
@@ -422,7 +425,7 @@ TEST_CASE("ScmiSysfsCollector blocks configure from second process", "[scmi_sysf
   PrepareProcessLockTestPaths(base_path_parent, process_lock_path);
   PrepareProcessLockTestPaths(base_path_child, process_lock_path);
   astl::test_hooks::SetScmiProcessLockTempDirectoryOverride(process_lock_dir);
-  std::scope_exit reset_process_lock_dir_override(
+  astl::compat::scope_exit reset_process_lock_dir_override(
       [] { astl::test_hooks::SetScmiProcessLockTempDirectoryOverride({}); });
 
   auto make_operations = []() {
@@ -493,7 +496,7 @@ TEST_CASE("ScmiSysfsCollector releases process lock on destructor after configur
   PrepareProcessLockTestPaths(base_path_parent, process_lock_path);
   PrepareProcessLockTestPaths(base_path_child, process_lock_path);
   astl::test_hooks::SetScmiProcessLockTempDirectoryOverride(process_lock_dir);
-  std::scope_exit reset_process_lock_dir_override(
+  astl::compat::scope_exit reset_process_lock_dir_override(
       [] { astl::test_hooks::SetScmiProcessLockTempDirectoryOverride({}); });
 
   auto make_operations = []() {
@@ -546,7 +549,7 @@ TEST_CASE("ScmiSysfsCollector releases process lock after stop", "[scmi_sysfs_co
   PrepareProcessLockTestPaths(base_path_1, process_lock_path);
   PrepareProcessLockTestPaths(base_path_2, process_lock_path);
   astl::test_hooks::SetScmiProcessLockTempDirectoryOverride(process_lock_dir);
-  std::scope_exit reset_process_lock_dir_override(
+  astl::compat::scope_exit reset_process_lock_dir_override(
       [] { astl::test_hooks::SetScmiProcessLockTempDirectoryOverride({}); });
 
   auto make_operations = []() {
@@ -590,7 +593,7 @@ TEST_CASE("ScmiSysfsCollector breaks stale process lock", "[scmi_sysfs_collector
   const fs::path process_lock_path = process_lock_dir / std::string{astl::scmi_detail::kScmiProcessLockFileName};
   PrepareProcessLockTestPaths(base_path, process_lock_path);
   astl::test_hooks::SetScmiProcessLockTempDirectoryOverride(process_lock_dir);
-  std::scope_exit reset_process_lock_dir_override(
+  astl::compat::scope_exit reset_process_lock_dir_override(
       [] { astl::test_hooks::SetScmiProcessLockTempDirectoryOverride({}); });
 
   {
@@ -630,7 +633,7 @@ TEST_CASE("ScmiSysfsCollector breaks stale process lock", "[scmi_sysfs_collector
  * Then it'll read the "value" file once before writing a "0" back to the enable file.
  */
 TEST_CASE("ScmiSysfsCollector::ConfigureAndStart - one", "[scmi_sysfs_collector]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   // ensure that configuring an empty set of operations doesn't touch the file system
   MockFileInterface mock_file_interface;
@@ -748,7 +751,7 @@ TEST_CASE("ScmiSysfsCollector::ConfigureAndStart - one", "[scmi_sysfs_collector]
 
 TEST_CASE("ScmiSysfsCollector uses hardware timestamps only after validation succeeds",
           "[scmi_sysfs_collector][hardware_timestamp]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   MapScmiFileInterface file_interface;
   AddCommonScmiFiles(file_interface);
@@ -772,7 +775,7 @@ TEST_CASE("ScmiSysfsCollector uses hardware timestamps only after validation suc
 
 TEST_CASE("ScmiSysfsCollector falls back when timestamp rate is missing",
           "[scmi_sysfs_collector][hardware_timestamp]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   MapScmiFileInterface file_interface;
   AddCommonScmiFiles(file_interface);
@@ -800,7 +803,7 @@ TEST_CASE("ScmiSysfsCollector falls back when timestamp rate is missing",
 
 TEST_CASE("ScmiSysfsCollector falls back when timestamp rate is zero or invalid",
           "[scmi_sysfs_collector][hardware_timestamp]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   SECTION("zero timestamp rate") { CheckTimestampRateFallback("0"); }
 
@@ -809,7 +812,7 @@ TEST_CASE("ScmiSysfsCollector falls back when timestamp rate is zero or invalid"
 
 TEST_CASE("ScmiSysfsCollector falls back when hardware timestamp value is missing",
           "[scmi_sysfs_collector][hardware_timestamp]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   MapScmiFileInterface file_interface;
   AddCommonScmiFiles(file_interface);
@@ -837,7 +840,7 @@ TEST_CASE("ScmiSysfsCollector falls back when hardware timestamp value is missin
 
 TEST_CASE("ScmiSysfsCollector applies per-DE_ID validation failure to all DE_ID",
           "[scmi_sysfs_collector][hardware_timestamp]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   constexpr astl::ScmiDataEventId valid_de_id{0x1234};
   constexpr astl::ScmiDataEventId missing_rate_de_id{0x5678};
@@ -877,7 +880,7 @@ TEST_CASE("ScmiSysfsCollector applies per-DE_ID validation failure to all DE_ID"
  * Then it'll read the "value" file once before writing a "0" back to the enable file.
  */
 TEST_CASE("ScmiSysfsCollector::ConfigureAndStart - Sampling", "[scmi_sysfs_collector][time_sensitive]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   // ensure that configuring an empty set of operations doesn't touch the file system
   MockFileInterface mock_file_interface;
@@ -1015,7 +1018,7 @@ TEST_CASE("ScmiSysfsCollector::ConfigureAndStart - Sampling", "[scmi_sysfs_colle
 }
 
 TEST_CASE("ScmiSysfsCollector::TstampRateScaling", "[scmi_sysfs_collector]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   // test that the collector scales timestamps for us based on tstamp_rate, which indicates the rate in KHz that the
   // tstamps are updated
@@ -1157,7 +1160,7 @@ TEST_CASE("ScmiSysfsCollector::TstampRateScaling", "[scmi_sysfs_collector]") {
 }
 
 TEST_CASE("ScmiSysfsCollector::PauseCollection emits reserved pause sample", "[scmi_sysfs_collector]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "0");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, false);
 
   MockFileInterface mock_file_interface;
   ALLOW_CALL(mock_file_interface, IsValid(_)).RETURN(true);
@@ -1256,7 +1259,7 @@ TEST_CASE("ScmiSysfsCollector::PauseCollection emits reserved pause sample", "[s
  *  - record a CLOCK_MONOTONIC_RAW timestamp (not the hardware tick from the value file) in raw_tick
  */
 TEST_CASE("ScmiSysfsCollector uses software clock timestamp when enabled", "[scmi_sysfs_collector][software_clock]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "1");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, true);
 
   MockFileInterface mock_file_interface;
   ALLOW_CALL(mock_file_interface, IsValid(_)).RETURN(true);
@@ -1357,7 +1360,7 @@ TEST_CASE("ScmiSysfsCollector uses software clock timestamp when enabled", "[scm
  */
 TEST_CASE("ScmiSysfsCollector::GetNativeClockSnapshot uses software clock when enabled",
           "[scmi_sysfs_collector][software_clock]") {
-  EnvVarGuard software_clock_guard(astl::EnvVar::ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS, "1");
+  ScopedOption software_clock_guard(astl::RuntimeOptions().scmi_software_timestamps, true);
 
   MockFileInterface mock_file_interface;
   ALLOW_CALL(mock_file_interface, IsValid(_)).RETURN(true);

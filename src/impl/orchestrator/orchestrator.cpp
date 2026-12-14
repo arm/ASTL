@@ -209,13 +209,16 @@ Orchestrator::Orchestrator(std::unique_ptr<ITopologyManager>  topology_manager,
     throw std::invalid_argument(
         "Orchestrator requires non-null inputs for topology, collector, metric, and output managers.");
   }
-  // Registration return codes intentionally ignored: constructor cannot recover.
-  // If registration fails, later operations using sinks will surface errors.
-  (void)_collector_manager->RegisterRawSampleSink(this);
-  (void)_metric_manager->RegisterProcessedSampleSink(this);
   // Initialize state for known targets
   for (auto const &target_ptr : _topology_manager->GetTargets()) {
     _target_collection_states[target_ptr.get()] = TargetCollectionState::UNCONFIGURED;
+  }
+  if (_collector_manager->RegisterRawSampleSink(this) != ASTL_STATUS_SUCCESS) {
+    throw std::runtime_error("Unable to register raw sample sink");
+  }
+  if (_metric_manager->RegisterProcessedSampleSink(this) != ASTL_STATUS_SUCCESS) {
+    (void)_collector_manager->UnregisterRawSampleSink(this);
+    throw std::runtime_error("Unable to register processed sample sink");
   }
 }
 
@@ -248,47 +251,18 @@ auto Orchestrator::InitializeInstance(std::unique_ptr<ITopologyManager>  topolog
   }
 }
 
-static auto BuildConfiguredOrchestrator() -> astl_status_code {
-  auto configuration = astl::ConfigurationManager::GetConfiguration();
-  if (!configuration) {
-    return configuration.error();
-  }
-
-  // One-shot in-process override used by explicit load/import APIs.
-  auto load_override = astl::ConfigurationManager::GetLoadFilePathOverride();
-  if (load_override) {
-    configuration->load_file_path = *load_override;
-    astl::ConfigurationManager::SetLoadFilePathOverride(astl::compat::nullopt);
-  }
-  try {
-    return BuildOrchestrator(configuration.value());
-  } catch (const astl::compat::bad_expected_access<astl_status_code> &ex) {
-    ASTL_LOG_ERROR("Exception during Orchestrator initialization: {}", ex.what());
-    return ASTL_STATUS_INTERNAL_ERROR;
-  }
-}
-
 auto Orchestrator::GetInstance() noexcept
     -> astl::compat::expected<std::reference_wrapper<std::unique_ptr<Orchestrator>>, astl_status_code> {
-  // Fast path under lock: instance already initialized.
-  {
-    std::scoped_lock lock(GetMutex());
-    if (instance_) {
-      return std::reference_wrapper<std::unique_ptr<Orchestrator>>(instance_);
-    }
+  std::scoped_lock lock(GetMutex());
+  if (!instance_) {
+    return astl::compat::unexpected(ASTL_STATUS_NOT_INITIALIZED);
   }
+  return std::ref(instance_);
+}
 
-  if (const auto status = BuildConfiguredOrchestrator(); status != ASTL_STATUS_SUCCESS) {
-    return astl::compat::unexpected(status);
-  }
-  // Re-check under lock after construction attempt.
-  {
-    std::scoped_lock lock(GetMutex());
-    if (!instance_) {
-      return astl::compat::unexpected(ASTL_STATUS_INTERNAL_ERROR);
-    }
-    return std::reference_wrapper<std::unique_ptr<Orchestrator>>(instance_);
-  }
+auto Orchestrator::PublishInstance(std::unique_ptr<Orchestrator> runtime) -> void {
+  std::scoped_lock lock(GetMutex());
+  instance_ = std::move(runtime);
 }
 
 auto Orchestrator::ResetInstance() -> void {
@@ -944,7 +918,7 @@ auto Orchestrator::EmitPerfettoTraceIfRequested() -> void {
     return;
   }
 
-  std::string perfetto_path = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_PERFETTO);
+  std::string perfetto_path = astl::RuntimeOptions().OutputPath(astl::RuntimeOptions().perfetto_path);
   if (perfetto_path.empty()) {
     FinishFinalOutputEmission(_perfetto_emission_state, false);
     return;  // no-op if unset
@@ -977,7 +951,7 @@ auto Orchestrator::EmitIntervalCsvIfRequested() -> void {
     return;
   }
 
-  std::string csv_path = astl::GetEnvVar(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV);
+  std::string csv_path = astl::RuntimeOptions().OutputPath(astl::RuntimeOptions().interval_csv_path);
   if (csv_path.empty()) {
     FinishFinalOutputEmission(_intervalcsv_emission_state, false);
     return;  // nothing to do
@@ -1816,11 +1790,6 @@ auto Orchestrator::SaveStateToCacheDir() -> astl_status_code {
 }
 
 auto Orchestrator::LoadFromFile(fs::path file_path, fs::path cache_dir_path) -> astl_status_code {
-  if (instance_) {
-    ASTL_LOG_WARNING("Orchestrator instance already initialized - cannot LoadFromFile");
-    return ASTL_STATUS_SUCCESS;
-  }
-
   auto status = mz::UnzipDirectory(file_path.string(), cache_dir_path.string());
 
   if (status != ASTL_STATUS_SUCCESS) {
@@ -1831,13 +1800,6 @@ auto Orchestrator::LoadFromFile(fs::path file_path, fs::path cache_dir_path) -> 
   status = LoadStringPoolFromCacheDir(cache_dir_path);
   if (status != ASTL_STATUS_SUCCESS) {
     ASTL_LOG_ERROR("Failed to deserialize string pool from cache dir {}: {}", cache_dir_path.string(),
-                   astlStatusString(status));
-    return status;
-  }
-
-  status = LoadPlatformInfoFromCacheDir(cache_dir_path);
-  if (status != ASTL_STATUS_SUCCESS) {
-    ASTL_LOG_ERROR("Failed to deserialize platform info from cache dir {}: {}", cache_dir_path.string(),
                    astlStatusString(status));
     return status;
   }

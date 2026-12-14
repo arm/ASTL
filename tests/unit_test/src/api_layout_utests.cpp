@@ -113,6 +113,18 @@ static_assert(offsetof(astl_discrete_histogram_bin_t, size) == 0);
 static_assert(sizeof(astl_discrete_histogram_bin_t) == StructLayoutSize<size_t, astl_value_t, uint64_t>());
 
 // API parameter structs
+// Pin the published prefix while allowing future initialization options to be appended.
+static_assert(IsStdLayout<astl_initialize_params_t>());
+static_assert(std::is_same_v<decltype(astl_initialize_params_t::log_level), astl_log_level_t>);
+static_assert(ASTL_LOG_LEVEL_OFF == 0);
+static_assert(offsetof(astl_initialize_params_t, size) == 0);
+static_assert(offsetof(astl_initialize_params_t, flags) == kFlagsOffset);
+static_assert(offsetof(astl_initialize_params_t, temp_dir) == kFirstPtrOffset);
+static_assert(offsetof(astl_initialize_params_t, output_dir) == kFirstPtrOffset + sizeof(const char*));
+static_assert(offsetof(astl_initialize_params_t, log_level) == kFirstPtrOffset + 2 * sizeof(const char*));
+static_assert(offsetof(astl_initialize_params_t, log_name) == kFirstPtrOffset + 3 * sizeof(const char*));
+static_assert(offsetof(astl_initialize_params_t, log_console) == kFirstPtrOffset + 4 * sizeof(const char*));
+
 static_assert(IsStdLayout<astl_get_system_info_params_t>());
 static_assert(offsetof(astl_get_system_info_params_t, size) == 0);
 static_assert(offsetof(astl_get_system_info_params_t, flags) == kFlagsOffset);

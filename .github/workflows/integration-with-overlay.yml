@@ -121,7 +121,7 @@ jobs:
           cat demo.log
           grep "${EXPECTED_STRING}" demo.log
         env:
-          ASTL_LOG_LEVEL: "DEBUG"
+          ASTL_TEST_LOG_LEVEL: "DEBUG"
           ASTL_LOG_CONSOLE: 1
 
   static-atx:

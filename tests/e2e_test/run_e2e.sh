@@ -157,8 +157,6 @@ echo ""
 ########################################
 echo "[4/5] Setting up environment..."
 export ASTL_CONFIG_DIR="$BUILD_DIR/lib/config"
-export ASTL_COLLECTORS="scmi"
-export ASTL_VERBOSE=0
 echo "ASTL_CONFIG_DIR: $ASTL_CONFIG_DIR"
 
 # force ASTL to read SCMI telemetry from our MockScmi mount point
@@ -175,7 +173,7 @@ echo ""
 
 # Run the test and capture exit code
 set +e
-"$E2E_TEST_BIN" "$TELEMETRY_ROOT"
+ASTL_COLLECTORS=scmi "$E2E_TEST_BIN" "$TELEMETRY_ROOT"
 TEST_EXIT_CODE=$?
 set -e
 

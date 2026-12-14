@@ -57,6 +57,7 @@ async def async_main():
 
 
 def main():
+    astl.initialize()
     return asyncio.run(async_main())
 
 

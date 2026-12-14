@@ -30,12 +30,11 @@ TEST_CASE("NUMA public metric discovery and percentage collection", "[wrapper][n
          << "\nother_node " << remote << "\n";
   };
   write(100, 100);
-  EnvVarGuard      selected{astl::EnvVar::ASTL_COLLECTORS, "numa"};
   EnvVarGuard      path{astl::EnvVar::ASTL_NUMA_ROOT, root.string()};
   NumaSessionGuard session;
-  auto             config = astl::AstlConfiguration::CreateConfiguration();
-  REQUIRE(config);
-  REQUIRE(BuildOrchestrator(*config) == ASTL_STATUS_SUCCESS);
+  auto             init = TestInitializationOptions();
+  EnvVarGuard      selected{astl::EnvVar::ASTL_COLLECTORS, "numa"};
+  REQUIRE(astlInitialize(&init) == ASTL_STATUS_SUCCESS);
   uint32_t            target_count = 1;
   astl_target_props_t target{};
   target.size = sizeof(target);

@@ -16,25 +16,8 @@ ASTL_API auto astlInjectTestOrchestrator(astl_test_orchestrator_t  new_orchestra
     astl::SetLastStatusFallback(ASTL_STATUS_BAD_ARGUMENT);
     return ASTL_STATUS_BAD_ARGUMENT;
   }
-  auto current_orchestrator = astl::Orchestrator::GetInstance();
-  if (!current_orchestrator) {
-    astl::MaybeSetLastStatusFallback(current_orchestrator.error());
-    return astl::IsInternalStatus(current_orchestrator.error()) ? ASTL_STATUS_INTERNAL_ERROR
-                                                                : current_orchestrator.error();
-  }
-
-  // caller of astlInjectTestOrchestrator is now responsible for managing the original orchestrator resources
-  // most likely by swapping it back in when done
-  *original_orchestrator = current_orchestrator.value().get().release();
-
-  auto* raw_orchestrator_ptr = static_cast<astl::Orchestrator*>(new_orchestrator);
-  auto  orchestrator         = astl::Orchestrator::GetInstance();
-  if (!orchestrator) {
-    astl::MaybeSetLastStatusFallback(orchestrator.error());
-    return astl::IsInternalStatus(orchestrator.error()) ? ASTL_STATUS_INTERNAL_ERROR : orchestrator.error();
-  }
-
-  orchestrator.value().get().reset(raw_orchestrator_ptr);
+  std::unique_ptr<astl::Orchestrator> replacement{static_cast<astl::Orchestrator*>(new_orchestrator)};
+  *original_orchestrator = astl::Orchestrator::SwapInstanceForTest(std::move(replacement)).release();
   astl::ClearLastStatusString();
   return ASTL_STATUS_SUCCESS;
 }

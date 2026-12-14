@@ -11,7 +11,7 @@
  *  - Each target is assigned a stable pid. Each metric under that target is assigned a distinct tid
  *    (thread id) so metrics on the same target appear on separate tracks within the target process.
  *    pid assignment starts at 1; tids for a given pid start at 1 and increment as new metrics appear.
- *  - Environment variable `ASTL_OUTPUT_PERFETTO` selects the output file path; if unset or the file
+ *  - Initialization captures the output path from `ASTL_OUTPUT_PERFETTO`. If unset or the file
  *    cannot be opened the output stays disabled (Ready() == false).
  *  - Timestamps are monotonic steady-clock microseconds (not wall time). For correlation across
  *    systems an external mapping to wall time is required.

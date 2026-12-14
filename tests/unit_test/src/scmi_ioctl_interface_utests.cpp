@@ -102,42 +102,42 @@ TEST_CASE("ScmiIoctlInterface distinguishes group state from per-group interval 
 #endif
 
 TEST_CASE("GetScmiBackendPreference reads ASTL_SCMI_INTERFACE", "[scmi_ioctl_interface]") {
-  EnvVarGuard guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "");
+  ScopedOption guard(astl::RuntimeOptions().scmi_interface, "");
 
   SECTION("unset or empty selects automatic backend selection") {
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::AUTO);
   }
 
   SECTION("auto selects automatic backend selection") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "auto") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "auto";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::AUTO);
   }
 
   SECTION("ioctl forces the ioctl backend") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "ioctl") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "ioctl";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::IOCTL);
   }
 
   SECTION("legacy iocl spelling forces the ioctl backend") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "iocl") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "iocl";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::IOCTL);
   }
 
   SECTION("sysfs forces the sysfs backend") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "sysfs") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "sysfs";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::SYSFS);
   }
 
   SECTION("values are case insensitive") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "IoCtL") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "IoCtL";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::IOCTL);
 
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "SySfS") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "SySfS";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::SYSFS);
   }
 
   SECTION("unknown values fall back to automatic backend selection") {
-    REQUIRE(astl::SetEnvVar(astl::EnvVar::ASTL_SCMI_INTERFACE, "unsupported") == ASTL_STATUS_SUCCESS);
+    astl::RuntimeOptions().scmi_interface = "unsupported";
     REQUIRE(astl::GetScmiBackendPreference() == astl::ScmiBackendPreference::AUTO);
   }
 }

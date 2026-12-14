@@ -62,8 +62,8 @@ TEST_CASE("AstlConfiguration::CreateConfiguration parses ASTL_COLLECTORS allowli
   TempFileGuard  config_guard(config_dir);
   CreateConfigTree(config_dir);
 
-  EnvVarGuard config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
-  EnvVarGuard collectors_guard(astl::EnvVar::ASTL_COLLECTORS, " SCMI, scmi ");
+  EnvVarGuard  config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
+  ScopedOption collectors_guard(astl::RuntimeOptions().collectors, " SCMI, scmi ");
 
   auto configuration_result = astl::AstlConfiguration::CreateConfiguration();
 
@@ -78,8 +78,8 @@ TEST_CASE("AstlConfiguration::CreateConfiguration defaults to all compiled colle
   TempFileGuard  config_guard(config_dir);
   CreateConfigTree(config_dir);
 
-  EnvVarGuard config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
-  EnvVarGuard collectors_guard(astl::EnvVar::ASTL_COLLECTORS, "   ");
+  EnvVarGuard  config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
+  ScopedOption collectors_guard(astl::RuntimeOptions().collectors, "   ");
 
   auto configuration_result = astl::AstlConfiguration::CreateConfiguration();
 
@@ -102,8 +102,8 @@ TEST_CASE("AstlConfiguration::CreateConfiguration rejects unknown collectors", "
   TempFileGuard  config_guard(config_dir);
   CreateConfigTree(config_dir);
 
-  EnvVarGuard config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
-  EnvVarGuard collectors_guard(astl::EnvVar::ASTL_COLLECTORS, "scmi,typo");
+  EnvVarGuard  config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
+  ScopedOption collectors_guard(astl::RuntimeOptions().collectors, "scmi,typo");
 
   auto configuration_result = astl::AstlConfiguration::CreateConfiguration();
 
@@ -116,8 +116,8 @@ TEST_CASE("AstlConfiguration::CreateConfiguration validates procfs build availab
   TempFileGuard  config_guard(config_dir);
   CreateConfigTree(config_dir);
 
-  EnvVarGuard config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
-  EnvVarGuard collectors_guard(astl::EnvVar::ASTL_COLLECTORS, "procfs");
+  EnvVarGuard  config_dir_guard(astl::EnvVar::ASTL_CONFIG_DIR, config_dir.string());
+  ScopedOption collectors_guard(astl::RuntimeOptions().collectors, "procfs");
 
   auto configuration_result = astl::AstlConfiguration::CreateConfiguration();
 
@@ -211,8 +211,8 @@ TEST_CASE("AstlConfiguration::CreateConfiguration uses default procfs root when 
 
 TEST_CASE("Portable system collector allowlist skips unavailable backends",
           "[AstlConfiguration][windows_pdh_collector]") {
-  EnvVarGuard selected(astl::EnvVar::ASTL_COLLECTORS, "procfs,windows_pdh");
-  auto        configuration = astl::AstlConfiguration::CreateConfiguration();
+  ScopedOption selected(astl::RuntimeOptions().collectors, "procfs,windows_pdh");
+  auto         configuration = astl::AstlConfiguration::CreateConfiguration();
 #if defined(ASTL_INCLUDE_PROCFS) || defined(ASTL_INCLUDE_WINDOWS_PDH)
   REQUIRE(configuration.has_value());
   CHECK_FALSE(configuration->collectors.IsEnabled(astl::CollectorType::SCMI));

@@ -6,49 +6,43 @@ package astl
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// Configuration is cached by the native library; each case needs a fresh process.
-func TestConfigurationSources(t *testing.T) {
-	if mode := os.Getenv("ASTL_TEST_CONFIG_MODE"); mode != "" {
-		_, err := GetTargets()
-		if mode == "default" {
-			if err != nil {
-				t.Fatalf("default config discovery: %v", err)
-			}
-		} else {
-			status, ok := err.(Error)
-			if !ok || status.Status != StatusBadConfiguration {
-				t.Fatalf("invalid explicit config must not fall back: got %v", err)
-			}
-		}
-		return
+func TestMain(m *testing.M) {
+	if err := Initialize(nil); err != nil {
+		panic(err)
 	}
-	executable, err := os.Executable()
-	if err != nil {
+	os.Exit(m.Run())
+}
+
+func TestConfigurationSources(t *testing.T) {
+	t.Run("missing directory", func(t *testing.T) {
+		t.Setenv("ASTL_CONFIG_DIR", filepath.Join(t.TempDir(), "missing"))
+		err := Initialize(nil)
+		if failure, ok := err.(Error); !ok || failure.Status != StatusBadConfiguration {
+			t.Fatalf("invalid explicit configuration: %v", err)
+		}
+	})
+	if err := Initialize(nil); err != nil {
+		t.Fatalf("retry with default options: %v", err)
+	}
+}
+
+func TestInitializeLogLevel(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "astl.log")
+	if err := Initialize(&InitializeOptions{LogLevel: LogLevelWarn, LogName: name}); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"default", "replacement"} {
-		t.Run(mode, func(t *testing.T) {
-			command := exec.Command(executable, "-test.run=^TestConfigurationSources$")
-			for _, entry := range os.Environ() {
-				name := strings.SplitN(entry, "=", 2)[0]
-				if name != "ASTL_CONFIG_DIR" && name != "ASTL_TEST_CONFIG_MODE" {
-					command.Env = append(command.Env, entry)
-				}
-			}
-			command.Env = append(command.Env, "ASTL_TEST_CONFIG_MODE="+mode)
-			missing := filepath.Join(t.TempDir(), "missing")
-			if mode == "replacement" {
-				command.Env = append(command.Env, "ASTL_CONFIG_DIR="+missing)
-			}
-			if output, err := command.CombinedOutput(); err != nil {
-				t.Fatalf("%v: %s", err, output)
-			}
-		})
+	if _, err := os.Stat(name); err != nil {
+		t.Fatal(err)
+	}
+	err := Initialize(&InitializeOptions{LogLevel: LogLevelUnknown})
+	if failure, ok := err.(Error); !ok || failure.Status != StatusBadConfiguration {
+		t.Fatalf("invalid log level: %v", err)
+	}
+	if err := Initialize(nil); err != nil {
+		t.Fatal(err)
 	}
 }

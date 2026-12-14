@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if err := astl.Initialize(nil); err != nil {
+		log.Fatal(err)
+	}
 	fmt.Println("ASTL version:", astl.VersionString())
 
 	systemInfo, err := astl.GetSystemInfo()

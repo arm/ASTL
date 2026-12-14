@@ -127,7 +127,7 @@ class FiniteSetMetric : public SampledValueMetric {
   FiniteSetSummaryData         _finite_set_summary;  ///< Summary statistics for finite set values
 
   // Create a logger instance to explicitly log finite set summary
-  astl::Logger _finite_summary_logger{astl::LogLevel::Info, false /* Console logging disabled */,
+  astl::Logger _finite_summary_logger{ASTL_LOG_LEVEL_INFO, false /* Console logging disabled */,
                                       false /* No default formatting */, "finite_set_summary.log"};
 
 };  // End of FiniteSetMetric class

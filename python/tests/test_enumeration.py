@@ -59,6 +59,7 @@ def test_system_utilization_metrics_are_discoverable(embedded):
     env["ASTL_COLLECTORS"] = "procfs,windows_pdh"
     result = subprocess.run([sys.executable, "-c", """
 import astl
+astl.initialize()
 system_targets = [target for target in astl.get_targets() if target.name == "sysutil"]
 assert len(system_targets) == 1
 metrics = {metric.name for metric in astl.get_metrics(system_targets[0])}

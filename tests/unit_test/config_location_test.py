@@ -36,7 +36,6 @@ with tempfile.TemporaryDirectory(prefix="astl-config-location-") as temporary:
     adjacent = executable.parent
     env = dict(os.environ)
     env.pop("ASTL_CONFIG_DIR", None)
-    env.pop("ASTL_COLLECTORS", None)
     if library != "static":
         adjacent = root / "lib"
         adjacent.mkdir()

@@ -95,7 +95,7 @@ add_custom_target(
 # have catch2's cmake module discover the tests and add them to ctest for us
 include(CTest)
 include(Catch)
-# unit tests will be run with ASTL_CONFIG_DIR set to the config directory in the build tree
+# Use the test configuration directory for runtime fixtures.
 include(AstlCatchShards)
 astl_discover_tests(
   unit_test
@@ -177,4 +177,4 @@ catch_discover_tests(
   TIMEOUT
   300
   ENVIRONMENT
-  "ASTL_LOG_LEVEL=off;ASTL_LOG_CONSOLE=0;ASTL_OUTPUT_PERFETTO=;ASTL_OUTPUT_INTERVAL_CSV=;ASTL_OUTPUT_SUMMARY_CSV=")
+  "ASTL_OUTPUT_SUMMARY_CSV=")

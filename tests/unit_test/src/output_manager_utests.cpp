@@ -209,8 +209,8 @@ TEST_CASE("OutputManager::EnsurePerfettoOutput and EnsureIntervalCsvOutput env v
           "[output_manager]") {  // NOLINT
   astl::OutputManager mgr;
   // Unset env vars (best effort) using ASTL helper (empty value treated as unset in code paths)
-  (void)astl::SetEnvVar(astl::EnvVar::ASTL_OUTPUT_PERFETTO, "");
-  (void)astl::SetEnvVar(astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, "");
+  astl::RuntimeOptions().perfetto_path     = "";
+  astl::RuntimeOptions().interval_csv_path = "";
   // Direct ensure calls should fail with BAD_ARGUMENT when vars missing
   REQUIRE(mgr.OutputProcessedSamples(astl::ProcessedSamplesMap{}, astl::OutputType::PERFETTO, nullptr, nullptr) ==
           ASTL_STATUS_BAD_ARGUMENT);
@@ -263,7 +263,7 @@ TEST_CASE("OutputManager::OutputProcessedSamples SUMMARY_CSV env var and path ha
 TEST_CASE("OutputManager::EnsureIntervalCsvOutput success", "[output_manager][intervalcsv]") {  // NOLINT
   astl::OutputManager mgr;
   TempFileGuard       tmp_guard{"om_intervalcsv_success.csv"};
-  EnvVarGuard         interval_csv_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, tmp_guard.path.string()};
+  ScopedOption        interval_csv_guard{astl::RuntimeOptions().interval_csv_path, tmp_guard.path.string()};
   // Empty processed map still results in writer creation success
   astl::ProcessedSamplesMap empty;
   REQUIRE(mgr.OutputProcessedSamples(empty, astl::OutputType::INTERVAL_CSV, nullptr, nullptr) == ASTL_STATUS_SUCCESS);
@@ -275,7 +275,7 @@ TEST_CASE("OutputManager::EnsureIntervalCsvOutput success", "[output_manager][in
 TEST_CASE("OutputManager::OutputProcessedSamples PERFETTO success", "[output_manager][perfetto]") {  // NOLINT
   astl::OutputManager mgr;
   TempFileGuard       tmp_guard{"om_perfetto_success.json"};
-  EnvVarGuard         perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, tmp_guard.path.string()};
+  ScopedOption        perfetto_guard{astl::RuntimeOptions().perfetto_path, tmp_guard.path.string()};
   // Build minimal processed samples map with one sample
   TinyTarget                target;
   TinyMetric                metric;
@@ -294,7 +294,7 @@ TEST_CASE("OutputManager::OutputProcessedSamples INTERVAL_CSV success with sampl
           "[output_manager][intervalcsv]") {  // NOLINT
   astl::OutputManager       mgr;
   TempFileGuard             tmp_guard{"om_intervalcsv_sample.csv"};
-  EnvVarGuard               interval_csv_guard{astl::EnvVar::ASTL_OUTPUT_INTERVAL_CSV, tmp_guard.path.string()};
+  ScopedOption              interval_csv_guard{astl::RuntimeOptions().interval_csv_path, tmp_guard.path.string()};
   TinyTarget                target;
   TinyMetric                metric;
   astl::ProcessedSamplesMap processed;
@@ -329,7 +329,7 @@ TEST_CASE("Perfetto final emissions omit collection clock references", "[output_
     ~RestoreHost() { astl::ClearLoadedPlatformInfo(); }
   } restore;
   const auto          output = directory / "trace.json";
-  EnvVarGuard         perfetto_guard{astl::EnvVar::ASTL_OUTPUT_PERFETTO, output.string()};
+  ScopedOption        perfetto_guard{astl::RuntimeOptions().perfetto_path, output.string()};
   astl::OutputManager manager;
   for (const auto raw : {1000, 2000}) {
     std::ofstream(directory / astl::kPlatformInfoFileName)

@@ -54,7 +54,7 @@ auto TrimCollectorName(std::string_view value) -> std::string {
 }
 
 auto ParseCollectorSelection() -> astl::compat::expected<CollectorSelection, astl_status_code> {
-  const std::string value = GetEnvVar(EnvVar::ASTL_COLLECTORS);
+  const std::string value = astl::RuntimeOptions().collectors;
   if (TrimCollectorName(value).empty()) {
     return CollectorSelection{};
   }
@@ -72,6 +72,7 @@ auto ParseCollectorSelection() -> astl::compat::expected<CollectorSelection, ast
     const auto backends = BuiltinCollectorBackends();
     const auto backend  = std::ranges::find(backends, name, &CollectorBackend::name);
     if (backend == backends.end()) {
+      SetLastStatusString(std::format("Unknown collector: {}", name));
       ASTL_LOG_ERROR("Unknown collector '{}' in ASTL_COLLECTORS", name);
       return astl::compat::unexpected(ASTL_STATUS_BAD_CONFIGURATION);
     }
@@ -87,7 +88,8 @@ auto ParseCollectorSelection() -> astl::compat::expected<CollectorSelection, ast
     start = end + 1;
   }
   if (selection.enabled->empty()) {
-    ASTL_LOG_ERROR("None of the requested ASTL_COLLECTORS are available in this build");
+    SetLastStatusString(std::string_view{"None of the requested collectors are available in this build"});
+    ASTL_LOG_ERROR("None of the requested collectors are available in this build");
     return astl::compat::unexpected(ASTL_STATUS_BAD_CONFIGURATION);
   }
   return selection;
@@ -163,6 +165,7 @@ AstlConfiguration::AstlConfiguration(std::filesystem::path const&               
                                                std::filesystem::path{}, astl::compat::nullopt);
   configuration.collectors = *collectors;
   configuration.resources  = *resources;
+  configuration.temp_dir   = RuntimeOptions().temp_dir;
   return configuration;
 }
 

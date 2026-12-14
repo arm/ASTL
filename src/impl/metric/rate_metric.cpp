@@ -15,7 +15,7 @@
 
 namespace {
 inline auto RateSummaryLogger() -> astl::Logger& {
-  static astl::Logger logger(astl::LogLevel::Info, false, false, "rate_summary.log");
+  static astl::Logger logger(ASTL_LOG_LEVEL_INFO, false, false, "rate_summary.log");
   static bool         header = []() {
     logger.LogInfo("Metric, Description, Units, Min Rate, Max Rate, Avg Rate, Rate Count, Type \n");
     return true;
@@ -31,7 +31,7 @@ RateMetric::RateMetric(const MetricConfig* configuration, const ITarget* target,
                        IProcessedSampleSink* processed_sample_sink)
     : DeltaMetric(configuration, target, processed_sample_sink),
       _rate_summary_data{},
-      _interval_logger(astl::LogLevel::Info, false, false,
+      _interval_logger(ASTL_LOG_LEVEL_INFO, false, false,
                        RawMetric::SanitizeMetricNameForFilename(_configuration->Name()) + "_rate_intervals.csv") {
   // Initialize rate summary data - rates are always double
   astl_value_t val{0};

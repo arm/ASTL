@@ -611,7 +611,7 @@ TEST_CASE("MetricBuilder::BuildMetricManager registers SCMI metrics from wide-on
 
 TEST_CASE("MetricBuilder::BuildMetricManager skips SCMI metrics when sysfs DE directory is missing",
           "[MetricBuilder]") {
-  EnvVarGuard backend_guard(astl::EnvVar::ASTL_SCMI_INTERFACE, "sysfs");
+  ScopedOption backend_guard(astl::RuntimeOptions().scmi_interface, "sysfs");
 
   const fs::path config_root = fs::temp_directory_path() / "astl_metric_builder_missing_scmi_de_fixture";
   TempFileGuard  config_guard(config_root);

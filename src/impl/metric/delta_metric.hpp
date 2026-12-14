@@ -130,7 +130,7 @@ class DeltaMetric : public RawMetric {
   // NOLINTEND
  private:
   // Create a logger instance to explicitly log delta summaries
-  astl::Logger _delta_summary_logger{astl::LogLevel::Info, false /* Console logging disabled */,
+  astl::Logger _delta_summary_logger{ASTL_LOG_LEVEL_INFO, false /* Console logging disabled */,
                                      false /* No default formatting */, "delta_summary.log"};
 };
 

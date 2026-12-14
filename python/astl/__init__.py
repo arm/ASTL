@@ -67,6 +67,8 @@ existing names are not removed without a deprecation period.
 """
 
 from ._core import (
+    LogLevel,
+    initialize,
     get_system_info,
     get_targets,
     get_counters,
@@ -200,6 +202,7 @@ class Status(IntEnum):
     RESUME_UNSUPPORTED = 43
     NO_NEW_SAMPLE = 44
     SAMPLE_DROPPED = 45
+    NOT_INITIALIZED = 46
     INTERNAL_ERROR = 127
 
 
@@ -251,6 +254,7 @@ class MetricType(IntEnum):
     RATE = 5
 
 __all__ = [
+    "LogLevel",
     "initialize",
     "get_system_info",
     "get_targets",

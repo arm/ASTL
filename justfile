@@ -358,7 +358,7 @@ python-wheel-smoke preset='debug':
         exit 2
     fi
     echo "[wheel-smoke] Version OK"
-    python -c 'import astl, json; astl.initialize(None); print(str(json.dumps(astl.diagnostics().to_dict(), indent=2))[:400])' || echo "[wheel-smoke] diagnostics failed (non-fatal)" >&2
+    python -c 'import astl, json; astl.initialize(); print(str(json.dumps(astl.diagnostics().to_dict(), indent=2))[:400])' || echo "[wheel-smoke] diagnostics failed (non-fatal)" >&2
     echo "[python-wheel-smoke] COMPLETE"
 
 # Interactive development shell: builds selected preset, ensures editable install, activates venv, drops into shell.
@@ -411,7 +411,7 @@ full-ci preset='debug':
         echo "[full-ci][FAIL] Version drift: ${ACTUAL} != ${EXPECTED}" >&2
         exit 2
     fi
-    python -c 'import astl, json; astl.initialize(None); print("[full-ci] diagnostics keys sample:", list(astl.diagnostics().to_dict().keys())[:8])'
+    python -c 'import astl, json; astl.initialize(); print("[full-ci] diagnostics keys sample:", list(astl.diagnostics().to_dict().keys())[:8])'
     echo "[full-ci] COMPLETE in $(( $(date +%s) - START_TS ))s"
 
 # Reuse pre-built native library (downloaded artifact) to run Python tests & mypy without invoking CMake.
@@ -550,7 +550,7 @@ python-package-and-benchmark:
     fi
     echo "[python-package-and-benchmark] Version OK: $VERSION_ACTUAL"
     DIAG_BEGIN=$(python -c 'import time; print(time.perf_counter())')
-    python -c 'import astl, json; astl.initialize(None); print(json.dumps(astl.diagnostics().to_dict())[:400])' > diagnostics_sample.json 2>/dev/null || true
+    python -c 'import astl, json; astl.initialize(); print(json.dumps(astl.diagnostics().to_dict())[:400])' > diagnostics_sample.json 2>/dev/null || true
     DIAG_END=$(python -c 'import time; print(time.perf_counter())')
     # Compute timings using awk to avoid multi-line python blocks that confuse just parser
     IMP_TIME_MS=$(awk -v b="${IMPORT_BEGIN}" -v e="${IMPORT_END}" 'BEGIN{printf "%d", (e-b)*1000}')

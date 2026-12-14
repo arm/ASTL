@@ -564,11 +564,64 @@ starting collection.
 - `astlCropSamplesOnTarget`: Crop all samples for one target.
 - `astlCropSamples`: Crop samples across the active scope.
 
+## Runtime Initialization
+
+Call `astlInitialize(const astl_initialize_params_t *params)` before any telemetry operation,
+including host system information and replay. Version and status queries work at any time.
+Before the first successful initialization, telemetry calls return `ASTL_STATUS_NOT_INITIALIZED`.
+Initialization discovers available sources and validates configuration without starting collection.
+A platform can have zero usable targets.
+
+Pass `NULL` for defaults, or zero-initialize the structure, set `size` to its size in bytes,
+and leave `flags` at zero. Each of `temp_dir`, `output_dir`, and `log_name` must be `NULL` or
+point to a NUL-terminated string that remains readable until `astlInitialize` returns.
+ASTL copies the strings during the call. A `NULL` pointer and an empty string select the same
+default for that field. Future versions may append members to this public structure. Published
+members retain their order and offsets.
+
+| Option        | Meaning and default                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `temp_dir`    | Existing parent for private runtime cache directories. Defaults to the OS temporary directory.  |
+| `output_dir`  | Base for relative interval CSV, Perfetto, and log filenames. Defaults to the current directory. |
+| `log_level`   | Minimum severity (`astl_log_level_t`). Zero selects `ASTL_LOG_LEVEL_OFF`.                       |
+| `log_name`    | Log filename. Defaults to `astl.log`.                                                           |
+| `log_console` | Write enabled log messages to the console. Defaults to false.                                   |
+
+Use an `ASTL_LOG_LEVEL_` constant for `log_level`: `OFF`, `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`, or `DEFAULT`. The explicit `DEFAULT` threshold is warning. `ASTL_LOG_LEVEL_UNKNOWN` (`-1`) represents an unknown severity. Passing it to `astlInitialize` returns `ASTL_STATUS_BAD_CONFIGURATION`. Python accepts `astl.LogLevel` members and Go accepts `astl.LogLevel` constants.
+
+Each successful initialization also captures the following environment variables. Changing them during
+collection or before replay leaves the active settings in effect until the next successful
+initialization.
+
+- `ASTL_COLLECTORS` — Comma-separated collector names. Empty enables all available collectors.
+- `ASTL_SCMI_INTERFACE` — Backend preference. Defaults to `auto`; accepts `sysfs` or `ioctl`.
+- `ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS` — Use software timestamps for SCMI. Defaults to off.
+- `ASTL_LOG_SOURCE_LOC` — Include source locations in enabled log messages. Defaults to off.
+- `ASTL_OUTPUT_INTERVAL_CSV` — Processed interval CSV filename, relative to `output_dir` or absolute. Empty disables output.
+- `ASTL_LOG_RAW_SAMPLES` — Write metric input readings to `raw_samples.csv` under `output_dir`. Unset, empty, `0`, `off`, `no`, or `false` disables logging (case-insensitive).
+- `ASTL_OUTPUT_PERFETTO` — Perfetto trace filename, relative to `output_dir` or absolute. Empty disables output.
+
+`ASTL_OUTPUT_SUMMARY_CSV` selects the summary report path when collection stops. An unset or empty
+value disables the report. Relative paths resolve from the working directory.
+
+Initialization and replay loading are serialized with telemetry calls. Stop all running and
+paused collections before replacing the runtime, or the call returns
+`ASTL_STATUS_COLLECTION_NOT_STOPPED`. A completed synchronous immediate read is settled even
+when no collection was started. Retrieve or save results you wish to keep before replacement.
+
+Each successful initialization builds a fresh live runtime. A successful `astlLoadCollection`
+reuses the initialization settings and resource snapshot for replay. Both invalidate previously
+obtained handles and replace samples. Discover handles again after either call. A failed setup
+can be retried. Inspect `astlGetLastStatusString()` on the calling thread for failure details.
+
+Python accepts the structure field names as keyword arguments to `astl.initialize()`.
+Go accepts a pointer to `astl.InitializeOptions` in `astl.Initialize()`.
+
 ## Typical Native Integration Flow
 
 ### Flow 1: Enumerate The Platform
 
-1. Call `astlGetTargetCount`
+1. Call `astlInitialize`, then `astlGetTargetCount`
 2. Allocate and call `astlGetTargets`
 3. Choose a target
 4. Call `astlGetCountersOnTarget`, `astlGetMetricsOnTarget`, or `astlGetMetricGroupsOnTarget`
@@ -604,12 +657,16 @@ been configured, and remain available while collection is started or paused.
 ## Example C Discovery Pattern
 
 ```c
+astl_status_code status = astlInitialize(NULL);
+if (status != ASTL_STATUS_SUCCESS) {
+  return status;
+}
 uint32_t target_count = 0;
 ASTL_INIT_STRUCT(astl_get_target_count_params_t, count_params,
                  .flags = 0,
                  .target_count = &target_count);
 
-astl_status_code status = astlGetTargetCount(&count_params);
+status = astlGetTargetCount(&count_params);
 if (status != ASTL_STATUS_SUCCESS || target_count == 0) {
   return status;
 }
@@ -845,7 +902,7 @@ For live SCMI discovery to work, the following must exist:
 
 At runtime, ASTL:
 
-1. Reads `ASTL_SCMI_INTERFACE`; unset, `auto`, or unknown values use automatic
+1. Reads `ASTL_SCMI_INTERFACE`; empty and `auto` use automatic
    selection.
 2. In automatic mode, probes ioctl devices first. If one or more usable ioctl
    targets are discovered, ASTL uses ioctl for SCMI discovery and collection.
@@ -975,9 +1032,9 @@ Collector selection remains `ASTL_COLLECTORS=procfs`. See
 Backend paths are resolved independently from the configuration directory:
 
 - `ASTL_COLLECTORS`: comma-separated, case-insensitive allowlist for live
-  collector discovery. Supported values are `scmi`, `libsensors`, and `procfs`.
-  Unset or empty enables all collectors compiled into ASTL. Unknown names, or
-  names unavailable in the current build, cause initialization to return
+  collector discovery. Supported names are `scmi`, `libsensors`, `procfs`, `numa`, and `windows_pdh`.
+  An empty list enables all compiled collectors. A list may include a known backend from another
+  platform. An unknown name or a list containing only unavailable backends returns
   `ASTL_STATUS_BAD_CONFIGURATION`. Saved `.astl` sessions retain their recorded
   topology and are not filtered by this setting.
 - `ASTL_SCMI_INTERFACE`: `auto`, `ioctl`, or `sysfs`. Defaults to `auto`.

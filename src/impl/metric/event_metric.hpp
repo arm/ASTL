@@ -138,8 +138,9 @@ class EventMetric : public RawMetric {
 
   EventSummaryData _summary;  ///< Aggregated counts
 
-  Logger _event_summary_logger{LogLevel::Info, false, false, "event_summary.log"};    ///< Logger for event counts
-  Logger _event_timeline_logger{LogLevel::Info, false, false, "event_timeline.log"};  ///< Logger for event timeline
+  Logger _event_summary_logger{ASTL_LOG_LEVEL_INFO, false, false, "event_summary.log"};  ///< Logger for event counts
+  Logger _event_timeline_logger{ASTL_LOG_LEVEL_INFO, false, false,
+                                "event_timeline.log"};  ///< Logger for event timeline
 };
 
 }  // namespace astl

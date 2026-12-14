@@ -23,7 +23,10 @@ sequenceDiagram
 
     rect rgb(230,230,255)
     Note over User,Orchestrator: Initialization & Discovery (see phase 1)
+    User->>API: astlInitialize(options)
+    API->>Orchestrator: Build and publish runtime
     Orchestrator-->>API: status
+    API-->>User: status
     User->>API: astlGetTargets(get_targets_params)
     API->>Orchestrator: GetTargets()
     Orchestrator-->>API: targets

@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstring>
+#include <limits>
+#include <type_traits>
 #include <unordered_set>
 
 #include "astl_internal_status.hpp"
@@ -136,6 +139,9 @@ TEST_CASE("Global collection refuses to replace running or paused sessions",
   if (paused) {
     REQUIRE(PauseCollectionOnTarget(fixture.targets[2]) == ASTL_STATUS_SUCCESS);
   }
+  CHECK(astlInitialize(nullptr) == ASTL_STATUS_COLLECTION_NOT_STOPPED);
+  ASTL_INIT_STRUCT(astl_load_params_t, load, .flags = 0, .input_file_path = "unused.astl", .chunk_size_bytes = 0);
+  CHECK(astlLoadCollection(&load) == ASTL_STATUS_COLLECTION_NOT_STOPPED);
   const auto       original_ids = fixture.backend->configured;
   const std::array handles{replacement};
   REQUIRE(fixture.Configure(handles) == ASTL_STATUS_COLLECTION_ALREADY_RUNNING);
@@ -404,4 +410,22 @@ TEST_CASE("Global collection validates parameter structures and flags before con
                     : astlConfigureMetricCollection(&metric_params)) == expected);
   CHECK(fixture.backend->reset_count == 0);
   CHECK(fixture.backend->configure_calls.empty());
+}
+
+TEST_CASE("A finished immediate read permits replacement without a stop", "[wrapper][init]") {
+  GlobalCollectionFixture fixture{true};
+  const auto*             target = fixture.targets[0];
+  const std::array        handles{fixture.Add({target})};
+  REQUIRE(fixture.Configure(handles) == ASTL_STATUS_SUCCESS);
+  REQUIRE(ReadImmediateOnTarget(target) == ASTL_STATUS_SUCCESS);
+  astl_initialize_params_t bad{};
+  bad.size      = sizeof(bad);
+  bad.log_level = ASTL_LOG_LEVEL_UNKNOWN;
+  CHECK(astlInitialize(&bad) == ASTL_STATUS_BAD_CONFIGURATION);
+  constexpr auto invalid_level = std::numeric_limits<std::underlying_type_t<astl_log_level_t>>::max();
+  std::memcpy(&bad.log_level, &invalid_level, sizeof(invalid_level));
+  CHECK(astlInitialize(&bad) == ASTL_STATUS_BAD_CONFIGURATION);
+  REQUIRE(ReadImmediateOnTarget(target) == ASTL_STATUS_SUCCESS);
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
+  CHECK(ReadImmediateOnTarget(target) == ASTL_STATUS_INVALID_TARGET_HANDLE);
 }

@@ -81,6 +81,7 @@ auto MakeTarget(std::string name, std::string description, astl::CollectorType c
 
 // Helper to install a single SCMI target named "tlm-0" into the Orchestrator
 const astl::ITarget* InstallSingleScmiTargetTlm0() {
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
   auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
 
@@ -413,6 +414,7 @@ TEST_CASE("Deserialize<unique_ptr<ITopologyManager>> rejects SCMI targets withou
 }
 
 TEST_CASE("MetricHandle + SampledValueMetric: protobuf round-trip", "[MetricHandle][SampledValueMetric][protobuf]") {
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
   auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
 
@@ -487,8 +489,9 @@ TEST_CASE("MetricHandle + SampledValueMetric: protobuf round-trip", "[MetricHand
 
 TEST_CASE("MetricHandle + SampledValueMetric preserves input_value_type through protobuf",
           "[MetricHandle][SampledValueMetric][protobuf]") {
-  const auto units         = GENERATE(ASTL_UNITS_WATTS, ASTL_UNITS_BYTESPERSEC, ASTL_UNITS_COUNTPERSEC);
-  auto       orch_expected = astl::Orchestrator::GetInstance();
+  const auto units = GENERATE(ASTL_UNITS_WATTS, ASTL_UNITS_BYTESPERSEC, ASTL_UNITS_COUNTPERSEC);
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
+  auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
   auto* orch = orch_expected->get().get();
   REQUIRE(orch != nullptr);
@@ -532,6 +535,7 @@ TEST_CASE("MetricHandle + SampledValueMetric preserves input_value_type through 
 }
 
 TEST_CASE("MetricHandle + FiniteSetMetric: protobuf round-trip", "[MetricHandle][FiniteSetMetric][protobuf]") {
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
   auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
 
@@ -1394,6 +1398,7 @@ TEST_CASE("Deserialize<MetricManager> rejects duplicate metric ids", "[MetricMan
 
 TEST_CASE("MetricHandle protobuf round-trips grouped metrics across supported concrete types",
           "[MetricHandle][protobuf][roundtrip]") {
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
   auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
 
@@ -1503,6 +1508,7 @@ TEST_CASE("MetricHandle protobuf round-trips grouped metrics across supported co
 }
 
 TEST_CASE("Serialize(MetricHandle) rejects unsupported metric types", "[MetricHandle][protobuf]") {
+  REQUIRE(InitializeTestRuntime() == ASTL_STATUS_SUCCESS);
   auto orch_expected = astl::Orchestrator::GetInstance();
   REQUIRE(orch_expected.has_value());
   auto* orch = orch_expected->get().get();

@@ -15,11 +15,19 @@
 #include "metric/formula_builder.hpp"
 namespace astl {
 
-// Static member definitions — one shared logger and header-init flag for all RawMetric instances.
-// _raw_sample_logger starts empty; it is emplaced inside call_once so that ASTL_LOG_RAW_SAMPLES is
-// consulted at first construction time, not at static-initialization time.
-astl::compat::optional<astl::Logger> RawMetric::_raw_sample_logger;
-std::once_flag                       RawMetric::_raw_sample_logger_header_flag;
+std::unique_ptr<Logger> RawMetric::_raw_sample_logger;
+
+auto RawMetric::PrepareRawSampleLogger(const InitializationOptions &options) -> std::unique_ptr<Logger> {
+  if (!options.log_raw_samples) {
+    return nullptr;
+  }
+  auto logger = std::make_unique<Logger>(ASTL_LOG_LEVEL_INFO, false, false, options.OutputPath("raw_samples.csv"));
+  logger->OpenFileSink();
+  logger->LogInfo("Metric, Description, Units, Raw-Value, Timestamp(ns) \n");
+  return logger;
+}
+
+void RawMetric::SetRawSampleLogger(std::unique_ptr<Logger> logger) { _raw_sample_logger = std::move(logger); }
 
 RawMetric::RawMetric(const MetricConfig *configuration, const ITarget *target,
                      IProcessedSampleSink *processed_sample_sink)
@@ -31,15 +39,6 @@ RawMetric::RawMetric(const MetricConfig *configuration, const ITarget *target,
         " Samples will be dropped until SetProcessedSampleSink is called.",
         _configuration->Name());
   }
-
-  // On first construction: read ASTL_LOG_RAW_SAMPLES env variable, configure the shared logger, and write the CSV
-  // header. All subsequent constructions skip this block entirely.
-  std::call_once(_raw_sample_logger_header_flag, [] {
-    const auto level =
-        astl::IsEnvVarSet(astl::EnvVar::ASTL_LOG_RAW_SAMPLES) ? astl::LogLevel::Info : astl::LogLevel::Off;
-    _raw_sample_logger.emplace(level, false /* no console */, false /* no default formatting */, "raw_samples.csv");
-    _raw_sample_logger->LogInfo("Metric, Description, Units, Raw-Value, Timestamp(ns) \n");
-  });
 }
 
 /*

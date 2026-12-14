@@ -23,6 +23,13 @@ All notable user-facing changes to the ASTL public API are recorded here.
 
 ### Breaking
 
+- Call `astlInitialize` before using telemetry or replay. Python and Go callers use
+  `astl.initialize()` and `astl.Initialize(nil)` for defaults. Pass the temporary and output directories,
+  log level, log filename, and console logging as initialization options. Each successful initialization
+  captures `ASTL_OUTPUT_INTERVAL_CSV` and `ASTL_LOG_RAW_SAMPLES` alongside the environment settings
+  for collector selection, SCMI interface and timestamps, source-location logging, and Perfetto output. Python callers using `Session(auto_initialize=True)` must call
+  `astl.initialize()` before discovering targets and constructing the session. Reinitialization and replay loading invalidate existing handles.
+
 - NUMA page metrics now return floating-point pages per second with
   `ASTL_UNITS_COUNTPERSEC`, replacing unsigned counts per sampling interval under
   the existing metric names. Rates use actual elapsed monotonic time and reset

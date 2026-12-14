@@ -3,25 +3,30 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#if defined(__has_include)
-#  if __has_include(<scope>) && !defined(ASTL_SCOPE_SHIM_IMPORTING_STD_SCOPE)
-#    define ASTL_SCOPE_SHIM_IMPORTING_STD_SCOPE
-#    include <scope>
-#    undef ASTL_SCOPE_SHIM_IMPORTING_STD_SCOPE
-#  endif
+#if __has_include(<scope>)
+#  include <scope>
 #endif
 
-#ifndef __cpp_lib_scope_exit
+#if defined(__cpp_lib_scope_exit)
+namespace astl::compat {
+using std::scope_exit;
+}
+#elif __has_include(<experimental/scope>)
+#  include <experimental/scope>
+namespace astl::compat {
+using std::experimental::scope_exit;
+}
+#else
 #  include <type_traits>
 #  include <utility>
 
-namespace std {
+namespace astl::compat {
 
 template <class ExitFunction>
 class scope_exit {
  public:
   constexpr explicit scope_exit(ExitFunction&& function) noexcept(std::is_nothrow_move_constructible_v<ExitFunction>)
-      : function_(std::forward<ExitFunction>(function)), active_(true) {}
+      : function_(std::move(function)) {}
 
   scope_exit(const scope_exit&)                    = delete;
   auto operator=(const scope_exit&) -> scope_exit& = delete;
@@ -41,11 +46,11 @@ class scope_exit {
 
  private:
   ExitFunction function_;
-  bool         active_;
+  bool         active_{true};
 };
 
 template <class ExitFunction>
 scope_exit(ExitFunction) -> scope_exit<ExitFunction>;
 
-}  // namespace std
+}  // namespace astl::compat
 #endif

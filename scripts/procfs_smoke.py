@@ -13,7 +13,6 @@ import subprocess
 import time
 from pathlib import Path
 
-os.environ.setdefault("ASTL_COLLECTORS", "procfs")
 import astl
 
 
@@ -107,6 +106,8 @@ def screenshot_metrics() -> set[str]:
 
 def main() -> None:
     before = reference()
+    os.environ.setdefault("ASTL_COLLECTORS", "procfs")
+    astl.initialize()
     target = next(t for t in astl.get_targets() if t.name == "sysutil")
     available = {m.name: m for m in astl.get_metrics(target)}
     required = {"swap.total", "swap.used", "swap.occupancy", "scheduler.context_switches", "scheduler.interrupts",

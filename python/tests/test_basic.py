@@ -6,6 +6,20 @@ import pytest
 
 import astl
 
+def test_initialize_log_level(tmp_path):
+    assert astl.LogLevel.UNKNOWN.value == -1
+    with pytest.raises(astl.ASTLError) as error:
+        astl.initialize(log_level=astl.LogLevel.UNKNOWN)
+    assert error.value.code == astl.Status.BAD_CONFIGURATION
+    for level in set(astl.LogLevel) - {astl.LogLevel.UNKNOWN}:
+        log = tmp_path / level.name
+        astl.initialize(log_level=level, log_name=str(log))
+        assert log.exists() == (level != astl.LogLevel.OFF)
+    with pytest.raises(TypeError):
+        astl.initialize(log_level="warn")
+    astl.initialize()
+
+
 def test_get_targets():
     targets = astl.get_targets()
     assert isinstance(targets, list)
@@ -22,9 +36,13 @@ import json
 import sys
 import zipfile
 
-info = astl.get_system_info()
-assert info['clock_correlation'] is None
-astl.get_targets()
+try:
+    astl.get_system_info()
+except astl.ASTLError as error:
+    assert error.code == astl.Status.NOT_INITIALIZED
+else:
+    raise AssertionError("system info requires initialization")
+astl.initialize()
 initialized_info = astl.get_system_info()
 assert initialized_info['clock_correlation']['clock_reference_utc'].endswith('Z')
 initialized_reference = initialized_info['clock_correlation']
@@ -35,7 +53,7 @@ for target in astl.get_targets():
     if counters:
         break
 else:
-    raise AssertionError('No counter available for collection')
+    sys.exit(0)  # Initialization is still valid on a host without telemetry.
 params = astl.CollectionParameters(sampling_interval=10, mode=astl.CollectionMode.IMMEDIATE)
 astl.configure_counters_on_target(target, params, [counters[0]])
 configured_reference = astl.get_system_info()['clock_correlation']

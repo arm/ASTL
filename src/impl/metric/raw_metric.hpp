@@ -27,6 +27,8 @@ namespace astl {
  */
 class RawMetric : public virtual IMetric {
  public:
+  static auto PrepareRawSampleLogger(const InitializationOptions &options) -> std::unique_ptr<Logger>;
+  static void SetRawSampleLogger(std::unique_ptr<Logger> logger);
   ~RawMetric() override = default;
 
   RawMetric()                  = delete;  // Default constructor is deleted to prevent instantiation without parameters.
@@ -186,10 +188,7 @@ class RawMetric : public virtual IMetric {
       nullptr;  //!< The (optional) destination for where processed data should be sent
 
   // Single logger shared across all RawMetric instances — one "raw_samples.csv" file for all metrics.
-  // Lazily configured on first RawMetric construction so that ASTL_LOG_RAW_SAMPLES is read at runtime
-  // rather than at static-initialization time (which would break test isolation via EnvVarGuard).
-  static astl::compat::optional<astl::Logger> _raw_sample_logger;
-  static std::once_flag _raw_sample_logger_header_flag;  // ensures init + CSV header happen exactly once
+  static std::unique_ptr<Logger> _raw_sample_logger;
 
   // NOLINTEND - End of clang-tidy checks for protected members.
 };  // End of RawMetric class

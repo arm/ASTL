@@ -27,6 +27,18 @@ namespace astl {
  */
 enum class EnvVar {
 
+  // Captured by astlInitialize for the lifetime of the runtime.
+  ASTL_COLLECTORS,
+  ASTL_SCMI_INTERFACE,
+  ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS,
+  ASTL_LOG_SOURCE_LOC,
+  ASTL_OUTPUT_PERFETTO,
+  ASTL_OUTPUT_INTERVAL_CSV,
+  ASTL_LOG_RAW_SAMPLES,
+
+  ASTL_CONFIG_DIR,
+  ASTL_OUTPUT_SUMMARY_CSV,
+
   /* optional override for scmi sysfs telemetry root path */
   ASTL_SCMI_SYSFS_TELEMETRY_ROOT,
 
@@ -37,48 +49,8 @@ enum class EnvVar {
   /** @brief Optional override for the SCMI ioctl device root path. */
   ASTL_SCMI_IOCTL_DEV_ROOT,
 
-  /** @brief Optional SCMI interface selection. Accepted values are auto, ioctl, and sysfs. */
-  ASTL_SCMI_INTERFACE,
-
-  /** @brief Optional comma-separated allowlist of collectors used for live discovery. */
-  ASTL_COLLECTORS,
-
   /** @brief Maximum number of metric samples held or visited in one batch. Defaults to 1024. */
   ASTL_SAMPLE_BATCH_SIZE,
-
-  /* optional override for astl config directory */
-  ASTL_CONFIG_DIR,
-
-  /* selects the output file path for Perfetto format output. If not set, no output is created. */
-  ASTL_OUTPUT_PERFETTO,
-
-  /* selects the output path for interval CSV output. If not set, no output is created. */
-  ASTL_OUTPUT_INTERVAL_CSV,
-
-  /* selects the output path for metric summary CSV output. If not set, no output is created. */
-  ASTL_OUTPUT_SUMMARY_CSV,
-
-  /* Environment variable used to override log level
-   * Value should be set to string "trace", "debug", "info", "warn", "error", "critical", "default" or "off"
-   * upper case and first letter uppercase for each of the expected values are acceptable alternatives
-   */
-  ASTL_LOG_LEVEL,
-
-  /* Environment variable used to override the log file name
-   */
-  ASTL_LOG_NAME,
-
-  /* Environment variable used to override logging to console.
-   * It is used to enable logging to the console when the compiled in value is set to off
-   * It cannot be used to turn off logging to the console if the code explicitely enables logging to the console
-   * Any value would activate the variable other than explicit negative values: 0, no, off or empty
-   */
-  ASTL_LOG_CONSOLE,
-
-  /* Environment variable used to enable adding source location to the formatted log messages
-   * Any non negative value would activate the variable
-   */
-  ASTL_LOG_SOURCE_LOC,
 
   /* used by file interface to expand ~ */
   HOME,
@@ -98,15 +70,6 @@ enum class EnvVar {
   /* used by tests to force SCMI process-lock temp dir lookup failure */
   ASTL_TEST_FORCE_SCMI_PROCESS_LOCK_TEMP_DIR_FAILURE,
 
-  /* set to any value other than empty, 0, off, no, or false to enable per-sample CSV logging to raw_samples.csv (debug
-     feature) */
-  ASTL_LOG_RAW_SAMPLES,
-
-  /* set to any value other than empty, "0", "off", "no", or "false" (case-insensitive) to make the SCMI collector
-   * use software clock (CLOCK_MONOTONIC_RAW) timestamps instead of the SCMI hardware counter.
-   * When enabled, tstamp_enable is not written to sysfs at all.
-   * Defaults to off (hardware counter). Useful when hardware timestamps are unavailable or unreliable. */
-  ASTL_SCMI_USE_SOFTWARE_CLOCK_TIMESTAMPS,
 };
 
 /**
