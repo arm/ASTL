@@ -1,7 +1,7 @@
 {
-  "commit": "ab4daf73fd02961df643f8ca3c7f52985874b95a",
-  "coverage_percent": 22.44039270687237,
-  "measured_at": "2026-12-14T21:44:05Z",
-  "published_at": "2026-12-16T19:01:53.044784+00:00",
+  "commit": "ce564576c37780efbd0a02d90542518c5d7fdb74",
+  "coverage_percent": 22.080127354736003,
+  "measured_at": "2026-12-16T18:38:54Z",
+  "published_at": "2026-12-16T23:20:15.349267+00:00",
   "corpus_mode": "seeds"
 }
