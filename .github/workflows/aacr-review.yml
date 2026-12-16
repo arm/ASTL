@@ -53,12 +53,12 @@ concurrency:
 jobs:
   aacr-review:
     if: github.repository_owner == 'Arm-Debug'
-    uses: Arm-Debug/devops-workflows/.github/workflows/aacr-review.yml@b0d4b727c8880fecac952378eedf2cadcc192348
+    uses: Arm-Debug/devops-workflows/.github/workflows/aacr-review.yml@49a195dc92f53ce34165cca28589cabbb19bb1e2
     with:
       aacr_image_options: --user 1000:1000 --env AACR_COMMENT_TEMPLATE_FILE=.aacr/comment-template.md --env AACR_SUPPRESS_NO_ISSUES_COMMENT=1
       aacr_jira_mcp_url: https://mcp-readonly.jira.arm.com/mcp
       aacr_review_mode: codex
-      aacr_codex_model: gpt-5.6-sol
+      aacr_codex_model: gpt-6.2-sol
       aacr_review_dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
       aacr_prompt_id: ${{ inputs.prompt_id }}
       aacr_prompt_file: ${{ github.event_name == 'pull_request' && '.github/workflows/aacr-prompt.txt' || inputs.prompt_file }}
