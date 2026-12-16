@@ -31,6 +31,7 @@ target_sources(
           "${CMAKE_CURRENT_SOURCE_DIR}/procfs/procfs_backend.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/libsensors/libsensors_backend.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/windows_pdh/windows_pdh_backend.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_sysutil_backend.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/numa/numa_backend.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/numa/numa_source.cpp"
           "${CMAKE_CURRENT_SOURCE_DIR}/numa/numa_collector.cpp"
@@ -151,6 +152,17 @@ if(ASTL_INCLUDE_WINDOWS_PDH)
   target_compile_definitions(${LIBRARY_NAME} PUBLIC ASTL_INCLUDE_WINDOWS_PDH)
   target_sources(${LIBRARY_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/windows_pdh/windows_pdh_native_api.cpp")
   target_link_libraries(${LIBRARY_NAME} PRIVATE pdh)
+endif()
+
+# Keep native QNX calls separate from portable sampling logic and offline replay.
+target_sources(
+  ${LIBRARY_NAME}
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_cpu_source.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_sysutil_collector.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_sysutil_metric_builder.cpp")
+if(ASTL_INCLUDE_QNX_SYSUTIL)
+  target_compile_definitions(${LIBRARY_NAME} PUBLIC ASTL_INCLUDE_QNX_SYSUTIL)
+  target_sources(${LIBRARY_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_native_cpu_source.cpp")
 endif()
 
 if(ASTL_INCLUDE_PROCFS)

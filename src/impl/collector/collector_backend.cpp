@@ -10,9 +10,11 @@
 
 namespace astl {
 // Explicit references keep backend modules linked even when ASTL is a static library.
-extern const CollectorBackend kWindowsPdhBackend, kScmiBackend, kLibsensorsBackend, kProcfsBackend, kNumaBackend;
-auto                          BuiltinCollectorBackends() -> CollectorBackends {
-  static const std::array backends{kWindowsPdhBackend, kScmiBackend, kLibsensorsBackend, kProcfsBackend, kNumaBackend};
+extern const CollectorBackend kWindowsPdhBackend, kScmiBackend, kLibsensorsBackend, kProcfsBackend, kNumaBackend,
+    kQnxSysutilBackend;
+auto BuiltinCollectorBackends() -> CollectorBackends {
+  static const std::array backends{kWindowsPdhBackend, kScmiBackend, kLibsensorsBackend,
+                                   kProcfsBackend,     kNumaBackend, kQnxSysutilBackend};
   return backends;
 }
 

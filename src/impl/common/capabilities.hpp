@@ -21,6 +21,7 @@ enum class CollectorType {
   PROCFS      = 4,
   WINDOWS_PDH = 5,
   NUMA        = 6,
+  QNX_SYSUTIL = 7,
 };
 
 /**

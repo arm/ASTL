@@ -12,6 +12,9 @@ All notable user-facing changes to the ASTL public API are recorded here.
 
 ### Added
 
+- Added the QNX `qnx_sysutil` collector for aggregate and per-CPU utilization on the `sysutil` target, using the
+  existing percentage metric interface and supporting saved-session replay on other operating systems.
+
 - Implemented `astlConfigureCounterCollection` and `astlConfigureMetricCollection` across all targets supporting the
   selected handles. Both APIs deduplicate handles and begin a fresh collection after resolving the entire selection.
 

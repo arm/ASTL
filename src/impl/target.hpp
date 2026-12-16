@@ -45,6 +45,9 @@ inline auto CollectorTypeStableKeyPrefix(CollectorType collector_type) -> std::s
     case CollectorType::WINDOWS_PDH:
       prefix = "windows_pdh";
       break;
+    case CollectorType::QNX_SYSUTIL:
+      prefix = "qnx_sysutil";
+      break;
     case CollectorType::NUMA:
       prefix = "numa";
       break;

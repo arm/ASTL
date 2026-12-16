@@ -28,6 +28,8 @@
 #include "metric/sampled_value_metric.hpp"
 #include "orchestrator/orchestrator.hpp"
 #include "procfs/procfs_composite_metricconfig.hpp"
+#include "qnx_sysutil/qnx_sysutil_metric_builder.hpp"
+#include "qnx_sysutil/qnx_sysutil_operation_builder.hpp"
 #include "scmi/scmi_clock_correlation.hpp"
 #include "scmi/scmi_operation_builder.hpp"
 #include "scmi/scmi_target.hpp"
@@ -1533,4 +1535,92 @@ TEST_CASE("Serialize(MetricHandle) rejects unsupported metric types", "[MetricHa
 
   std::stringstream cache_stream(std::ios::in | std::ios::out | std::ios::binary);
   REQUIRE(Serialize(handle, cache_stream) == ASTL_STATUS_INTERNAL_ERROR);
+}
+
+TEST_CASE("QNX sysutil topology metrics and percentages replay without native clock access",
+          "[MetricManager][protobuf][qnx_sysutil][loaded-session]") {
+  const auto configuration = astl::AstlConfiguration::CreateConfiguration();
+  REQUIRE(configuration.has_value());
+  astl::BackendTargets targets;
+  targets.push_back(std::make_unique<astl::QnxSysutilTarget>(std::vector<size_t>{0, 2}));
+  const auto*         target = targets.front().get();
+  astl::MetricManager manager{MakeCaps(astl::CollectorType::QNX_SYSUTIL), {{"cpu", "CPU"}}};
+  REQUIRE(astl::RegisterQnxSysutilMetrics(*configuration,
+                                          {
+                                              {astl::CollectorType::QNX_SYSUTIL, {target}}
+  },
+                                          &manager) == ASTL_STATUS_SUCCESS);
+  const auto handles = manager.GetAvailableMetrics(target);
+  REQUIRE(handles.has_value());
+  REQUIRE(handles->size() == 3);
+  const auto operations = manager.GetRequiredOperations(*handles, target);
+  REQUIRE(operations.has_value());
+  REQUIRE(operations->operationsOnSample.size() == 3);
+  astl::ClockCorrelationMap   correlations;
+  std::vector<RawSampledData> raw;
+  for (const auto& operation : operations->operationsOnSample) {
+    const auto* read = dynamic_cast<const astl::QnxCpuReadOperation*>(operation.get());
+    REQUIRE(read != nullptr);
+    double value = 25.0;
+    if (read->cpu) {
+      value = *read->cpu == 0 ? 50.0 : 0.0;
+    }
+    raw.push_back(MakeSample(operation->GetId(), AstlValue{value}, 1000));
+    correlations[operation->GetId()] =
+        astl::OperationClockCorrelation{astl::ProcessedSampleTimestamp{std::chrono::nanoseconds{0}}, uint64_t{0},
+                                        astl::MakeTickRatio<astl::SampleMicroseconds>()};
+  }
+  manager.SetClockCorrelations(correlations);
+  std::stringstream metric_stream;
+  std::stringstream topology_stream;
+  std::stringstream sample_stream;
+  REQUIRE(Serialize(static_cast<const astl::IMetricManager&>(manager), metric_stream) == ASTL_STATUS_SUCCESS);
+  astl::TopologyManager topology{std::move(targets)};
+  REQUIRE(Serialize(topology, topology_stream) == ASTL_STATUS_SUCCESS);
+  REQUIRE(Serialize(raw, sample_stream) == ASTL_STATUS_SUCCESS);
+  auto restored_topology = Deserialize<std::unique_ptr<astl::ITopologyManager>>(topology_stream);
+  REQUIRE(restored_topology.has_value());
+  const auto& restored_targets = (*restored_topology)->GetTargets();
+  REQUIRE(restored_targets.size() == 1);
+  const auto* restored_target = restored_targets.front().get();
+  CHECK(restored_target->GetCollectorType() == astl::CollectorType::QNX_SYSUTIL);
+  CHECK(restored_target->Name() == "sysutil");
+  CHECK(astl::GetStableTargetKey(*restored_target) == "qnx_sysutil__sysutil");
+  auto restored = Deserialize<std::unique_ptr<astl::MetricManager>>(metric_stream, restored_targets);
+  REQUIRE(restored.has_value());
+  auto restored_raw = Deserialize<std::vector<RawSampledData>>(sample_stream);
+  REQUIRE(restored_raw.has_value());
+  REQUIRE(restored_raw->size() == raw.size());
+  for (size_t index = 0; index < raw.size(); ++index) {
+    CHECK((*restored_raw)[index].operation_id == raw[index].operation_id);
+    CHECK((*restored_raw)[index].raw_tick == raw[index].raw_tick);
+    CHECK((*restored_raw)[index].value == raw[index].value);
+  }
+  CHECK((*restored)->GetClockCorrelations() == correlations);
+  TrackingProcessedSampleSink sink;
+  REQUIRE((*restored)->RegisterProcessedSampleSink(&sink) == ASTL_STATUS_SUCCESS);
+  astl::RawSamplesMap samples{
+      {restored_target, std::move(*restored_raw)}
+  };
+  REQUIRE((*restored)->ProcessRawSamples(samples) == ASTL_STATUS_SUCCESS);
+  REQUIRE(sink.samples.size() == 3);
+  std::unordered_map<std::string, double> actual;
+  for (size_t index = 0; index < sink.samples.size(); ++index) {
+    actual.emplace(sink.producers[index]->Name(), std::get<double>(sink.samples[index].value.value));
+    CHECK(sink.samples[index].timestamp.time_since_epoch().count() == 1'000'000);
+  }
+  CHECK(actual == std::unordered_map<std::string, double>{
+                      {"cpu.total.utilization", 25.0},
+                      {"cpu.0.utilization",     50.0},
+                      {"cpu.2.utilization",     0.0 }
+  });
+  const auto restored_handles = (*restored)->GetAvailableMetrics(restored_target);
+  REQUIRE(restored_handles.has_value());
+  for (const auto* handle : *restored_handles) {
+    astl_metric_props_t properties{};
+    REQUIRE((*restored)->GetProperties(handle, &properties) == ASTL_STATUS_SUCCESS);
+    CHECK(properties.units == ASTL_UNITS_PERCENT);
+    CHECK(properties.value_type == ASTL_VALUE_FLOAT64);
+    CHECK(properties.metric_type == ASTL_METRIC_VALUE);
+  }
 }

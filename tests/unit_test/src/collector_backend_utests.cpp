@@ -148,3 +148,31 @@ TEST_CASE("Backend registry rejects invalid registration and target ownership", 
     CHECK((*topology)->GetTargets().empty());
   }
 }
+
+TEST_CASE("QNX sysutil remains a known backend when native acquisition is unavailable",
+          "[CollectorBackend][qnx_sysutil]") {
+  const auto backends = astl::BuiltinCollectorBackends();
+  const auto found    = std::ranges::find(backends, astl::CollectorType::QNX_SYSUTIL, &astl::CollectorBackend::type);
+  REQUIRE(found != backends.end());
+  CHECK(found->name == "qnx_sysutil");
+  REQUIRE(found->create != nullptr);
+  CHECK(astl::ValidateCollectorBackends(backends) == ASTL_STATUS_SUCCESS);
+  auto configuration = astl::AstlConfiguration::CreateConfiguration();
+  REQUIRE(configuration.has_value());
+  astl::BackendTargets targets;
+  targets.push_back(std::make_unique<astl::Target>("sysutil", "saved QNX target", astl::CollectorType::QNX_SYSUTIL));
+#ifdef ASTL_INCLUDE_QNX_SYSUTIL
+  CHECK(found->discover != nullptr);
+  CHECK(found->register_metrics != nullptr);
+#else
+  CHECK(found->discover == nullptr);
+  CHECK(found->register_metrics == nullptr);
+  const auto live = astl::BuildCollectorManager(targets, *configuration);
+  REQUIRE_FALSE(live.has_value());
+  CHECK(live.error() == ASTL_STATUS_NOT_SUPPORTED);
+#endif
+  configuration->load_file_path = "saved-qnx-session.astl";
+  const auto replay             = astl::BuildCollectorManager(targets, *configuration);
+  REQUIRE(replay.has_value());
+  CHECK_FALSE((*replay)->IsAnyTargetBeingCollected());
+}

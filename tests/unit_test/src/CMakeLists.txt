@@ -13,6 +13,7 @@ set(UNIT_TEST_SRCS
     cxx_compat_utests.cpp
     tinyexpr_bool_utests.cpp
     windows_pdh_collector_utests.cpp
+    qnx_sysutil_utests.cpp
     numa_utests.cpp
     api_layout_utests.cpp
     astl_value_utests.cpp

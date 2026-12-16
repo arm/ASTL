@@ -10,7 +10,7 @@ This configuration builds the ASTL library with QNX SDP 8's AArch64 compiler.
 
 ## Prerequisites
 
-Use a development host with QNX SDP 8, CMake, Ninja and Python 3. Source the SDK
+Use a development host with QNX SDP 8, CMake, Ninja and Python >= 3.9 Source the SDK
 environment before configuring. The toolchain selects `qcc` / `q++` with
 `gcc_ntoaarch64le` / `gcc_ntoaarch64le_cxx`, uses `QNX_TARGET` as the sysroot,
 and defines `_QNX_SOURCE`. The configuration below selects C++20.
@@ -53,7 +53,7 @@ cmake -S . -B build/qnx8-aarch64 -G Ninja \
   -DASTL_BUILD_SHARED=ON -DASTL_BUILD_TESTING=OFF -DBUILD_TESTING=OFF \
   -DASTL_BUILD_TOOLS=OFF -DASTL_BUILD_SAMPLES=OFF \
   -DASTL_PROCFS=OFF -DASTL_NUMA=OFF -DASTL_LIBSENSORS=OFF \
-  -DASTL_WINDOWS_PDH=OFF
+  -DASTL_WINDOWS_PDH=OFF -DASTL_QNX_SYSUTIL=ON
 cmake --build build/qnx8-aarch64 --target astl
 ```
 
@@ -77,3 +77,67 @@ Execution requires a QNX 8 AArch64 target with the matching QNX loader and C++
 runtime. Verify its installed runtime against the SDK build before copying
 additional runtime libraries. A successful build or version/status smoke test
 does not establish telemetry availability or validate other QNX functionality.
+
+## CPU utilization
+
+`ASTL_QNX_SYSUTIL` enables the native QNX system-utilization collector. It defaults
+on for QNX builds and off elsewhere; explicitly enabling it on another OS is a
+configuration error. To select only this backend before initializing ASTL, set:
+
+```sh
+export ASTL_COLLECTORS=qnx_sysutil
+```
+
+The collector exposes the `sysutil` target and the `cpu` metric group:
+
+| Metric | Meaning |
+| --- | --- |
+| `cpu.total.utilization` | Aggregate busy percentage across online logical CPUs |
+| `cpu.N.utilization` | Busy percentage of logical CPU N, preserving QNX CPU numbers |
+
+Values are `FLOAT64` percentages from 0 to 100. One fully busy CPU on an otherwise
+idle four-CPU system contributes approximately 25% to the total. Existing ATX
+selectors `avg-cpu-utilization`, `cpu-utilization` and group `cpu` use these names
+without QNX-specific aliases. This collector currently provides CPU metrics only.
+A future QNX SCMI implementation is independent of `qnx_sysutil`.
+
+### Native accounting and target requirements
+
+The source reads each idle thread's cumulative runtime using `ClockId` and
+`ClockTime`, pairing it with the midpoint of surrounding monotonic clock reads.
+For each CPU, utilization is `100 * (elapsed - idle) / elapsed` over two valid
+observations. Total utilization uses summed busy and elapsed time. These are QNX
+scheduler-accounting values: interrupt work charged to an idle thread is included
+in idle time, so the result need not match Linux's interrupt accounting.
+
+Reading another process's CPU clocks requires `PROCMGR_AID_XPROCESS_QUERY`.
+Discovery reports a failure if the native clock or processor-status APIs cannot
+be read; it does not substitute zero utilization for unavailable data.
+
+The initial target is Raspberry Pi 5 with QNX 8. The source assumes PID 1's idle
+thread for logical CPU N has TID N+1. This mapping must be qualified on the exact
+QNX image/BSP using thread inspection and a workload pinned to each CPU. It is
+not a general guarantee for every QNX BSP; successful clock reads alone do not
+prove that the mapping is correct.
+
+### Sampling and replay
+
+The first observation establishes a baseline and emits no value. Start/resume
+and failed reads reset the baseline, preventing paused or unread intervals from
+being reported as current CPU activity. Invalid or discontinuous counter
+intervals are omitted. Interval and read-immediate collection use the existing
+ASTL lifecycle; snapshot collection measures between its start and stop reads.
+
+The online CPU set is fixed for a discovered target. Processor-status changes
+are detected rather than silently renumbering CPUs or changing the total's
+meaning. Reinitialize discovery after changing the online CPU set.
+
+Saved percentage samples use ASTL's ordinary session format and can be replayed
+on another OS without QNX APIs or a live QNX collector. The backend name and
+metric identifier prefix are `qnx_sysutil`; no new C, Python or Go API functions
+are needed.
+
+For target qualification, verify idle, each CPU pinned busy, all CPUs busy,
+pause/resume, CSV output and saved-session replay. Test access failures and CPU
+set changes with the mocked source in the host unit suite; changing a production
+target's CPU online state is not required for the normal smoke test.
