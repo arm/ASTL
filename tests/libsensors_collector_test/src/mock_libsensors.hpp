@@ -59,6 +59,8 @@ inline char *DuplicateMockLabel(const char *label) {
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc)
   auto *copy = static_cast<char *>(std::malloc(length));
   REQUIRE(copy != nullptr);
+  // REQUIRE aborts the test on allocation failure, so copy cannot be null here.
+  // cppcheck-suppress nullPointerOutOfMemory
   std::memcpy(copy, label, length);
   return copy;
 }
