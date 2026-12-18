@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "qnx_sysutil/qnx_memory_source.hpp"
+#include "common/qnx_memory_source.hpp"
 
-#ifdef ASTL_INCLUDE_QNX_SYSUTIL
+#ifdef __QNX__
 #  include <sys/memmsg.h>
 #  include <sys/neutrino.h>
 
@@ -21,7 +21,7 @@ auto ReadQnxMemorySnapshot() -> astl::compat::expected<QnxMemorySnapshot, astl_s
   message.i.fd   = NOFD;
   if (MsgSend(MEMMGR_COID, &message.i, sizeof(message.i), &message.o, sizeof(message.o)) != 0) {
     const auto error = errno;
-    ASTL_LOG_ERROR("QNX system utilization: memory query failed: errno {} ({})", error, std::strerror(error));
+    ASTL_LOG_ERROR("QNX memory query failed: errno {} ({})", error, std::strerror(error));
     return astl::compat::unexpected(ASTL_STATUS_INTERNAL_ERROR);
   }
   const auto& info = message.o.info;

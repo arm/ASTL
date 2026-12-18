@@ -2,6 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#ifdef __QNX__
+#  include <sys/syspage.h>
+#  include <sys/utsname.h>
+#  include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -13,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "astl/astl_telemetry.h"
@@ -117,9 +124,13 @@ auto ReadValue(const astl_sample_t& sample, astl_value_type_t type) -> double {
 }
 
 auto SelectMetrics(const std::vector<astl_metric_props_t>& metrics) -> std::vector<astl_metric_props_t> {
+#ifdef __QNX__
+  constexpr std::array<std::string_view, 3> memory_names{"memory.total", "memory.used", "memory.utilization"};
+#else
   constexpr std::array<std::string_view, 4> memory_names{"memory.total", "memory.used", "meminfo.MemAvailable",
                                                          "memory.utilization"};
-  std::vector<astl_metric_props_t>          selected;
+#endif
+  std::vector<astl_metric_props_t> selected;
   for (const auto& metric : metrics) {
     const std::string_view name{metric.name};
     if (IsPerCoreUtilization(name) || std::ranges::find(memory_names, name) != memory_names.end()) {
@@ -154,11 +165,50 @@ void CollectMetrics(astl_target_handle_t target, const std::vector<astl_metric_p
   }
 }
 
+#ifdef __QNX__
+void ValidateQnxPlatform(uint64_t memory_total) {
+  astl_platform_props_t info{};
+  info.size  = sizeof(info);
+  info.flags = ASTL_SYSTEM_INFO_FLAG_HOST;
+  ASTL_INIT_STRUCT(astl_get_system_info_params_t, params, .flags = 0, .system_info = &info);
+  Check(astlGetSystemInfo(&params), "astlGetSystemInfo");
+  struct utsname host{};
+  Require(uname(&host) == 0, "Cannot query QNX host");
+  const auto matches = [](const char* actual, std::string_view expected) {
+    return actual != nullptr && actual == expected;
+  };
+  Require(matches(info.soc_name, host.machine), "Incorrect board name");
+  Require(matches(info.hostname, host.nodename), "Incorrect hostname");
+  Require(matches(info.os_name, host.sysname) && matches(info.kernel_name, host.sysname), "Incorrect system name");
+  Require(matches(info.kernel_version, host.version) && matches(info.kernel_release, host.release),
+          "Incorrect kernel version or release");
+  std::array<char, 256> value{};
+  for (const auto& [key, field] : {
+           std::pair{_CS_ARCHITECTURE, info.architecture},
+           std::pair{_CS_HW_PROVIDER,  info.vendor_id   }
+  }) {
+    const auto size = confstr(key, value.data(), value.size());
+    if (size > 1 && size <= value.size()) {
+      Require(matches(field, value.data()), "Incorrect architecture or hardware provider");
+    }
+  }
+  Require(info.core_count == _syspage_ptr->num_cpu, "Incorrect configured CPU count");
+  Require(info.memory_total_bytes == memory_total, "Platform total differs from memory.total");
+  Require(info.huge_pages_total == -1 && info.huge_page_size_kb == -1 && info.transparent_huge_pages == nullptr,
+          "Unexpected Linux huge page metadata");
+}
+#endif
+
 void ValidateMetrics(astl_target_handle_t target, const std::vector<astl_metric_props_t>& selected) {
   double memory_total{};
   for (const auto& metric : selected) {
     if (std::string_view{metric.name} == "memory.total") {
-      memory_total = ReadValue(GetSamples(target, metric.handle).back(), metric.value_type);
+      const auto sample = GetSamples(target, metric.handle).back();
+      memory_total      = ReadValue(sample, metric.value_type);
+#ifdef __QNX__
+      Require(metric.value_type == ASTL_VALUE_UINT64, "Expected a byte count");
+      ValidateQnxPlatform(sample.value.ui64);
+#endif
     }
   }
   Require(std::isfinite(memory_total) && memory_total > 0, "Invalid total system memory");

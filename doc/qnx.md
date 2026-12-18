@@ -78,6 +78,36 @@ runtime. Verify its installed runtime against the SDK build before copying
 additional runtime libraries. A successful build or version/status smoke test
 does not establish telemetry availability or validate other QNX functionality.
 
+## Platform properties
+
+`astlGetSystemInfo()` captures QNX host properties once per process, including
+when `ASTL_QNX_SYSUTIL=OFF`. A loaded session uses the recorded platform.
+Request `ASTL_SYSTEM_INFO_FLAG_HOST` in the platform properties to query the
+current host during replay.
+
+- `uname()` supplies the board name, host, OS and kernel identity. QNX reports
+  the board in `machine`. `confstr()` supplies the instruction set architecture
+  and hardware provider separately.
+- The system page supplies configured CPU count, distinct processor names,
+  common feature flags and cache descriptions. The cache summary lists distinct
+  types and sizes reported by the board support package. It does not infer
+  levels or total capacity. A single data cache line size is reported only
+  when the available data cache descriptors agree.
+- An `fdt` address-space entry indicates a device-tree boot environment.
+- Total memory uses the same memory-manager query as `memory.total`. The API
+  reports bytes, which may differ from installed RAM.
+
+Missing fields retain the public API's unknown values. In particular, CPU
+counts do not establish NUMA or socket topology. The QNX release does not
+identify a specific C library or firmware build. Linux huge page settings
+are unavailable.
+
+To check live CPU and memory sampling and compare the platform properties
+with QNX, enable `ASTL_BUILD_SYSUTIL_SMOKE=ON` with the shared library and
+`ASTL_QNX_SYSUTIL=ON`. Build the `sysutil_smoke` target, copy the executable
+and matching library to the device, and run it with
+`ASTL_COLLECTORS=qnx_sysutil` and the library on the loader search path.
+
 ## CPU and memory utilization
 
 `ASTL_QNX_SYSUTIL` enables the native QNX system-utilization collector. It defaults
@@ -103,9 +133,8 @@ error. Reinitialize ASTL after changing access permissions.
 
 ### Physical memory
 
-ATX users can select `memory.utilization` with the existing
-`avg-mem-utilization` alias. The first read returns memory values immediately,
-even while the CPU counters warm up. Each batch that includes memory uses one
+The first read returns memory values immediately, even while the CPU counters
+warm up. Each batch that includes memory uses one
 [QNX memory manager query](https://support.qnx.com/knowledge/article?id=000002150)
 (`_MEM_INFO` with `NOFD`). All requested metrics in the batch share a timestamp.
 The QNX definition of available RAM can differ from Linux `MemAvailable` and
@@ -120,8 +149,7 @@ available bytes is valid and yields 100% utilization.
 ### CPU accounting and target requirements
 
 One fully busy CPU on an otherwise idle four-CPU system contributes approximately
-25% to the total. Existing ATX selectors `avg-cpu-utilization`, `cpu-utilization`
-and group `cpu` use these names without QNX-specific aliases.
+25% to the total.
 
 The source reads each idle thread's cumulative runtime using `ClockId` and
 `ClockTime`, pairing it with the midpoint of surrounding monotonic clock reads.

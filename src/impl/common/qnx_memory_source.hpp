@@ -21,7 +21,7 @@ struct QnxMemorySnapshot {
 };
 using QnxMemorySnapshotReader = std::function<astl::compat::expected<QnxMemorySnapshot, astl_status_code>()>;
 
-#ifdef ASTL_INCLUDE_QNX_SYSUTIL
+#ifdef __QNX__
 auto ReadQnxMemorySnapshot() -> astl::compat::expected<QnxMemorySnapshot, astl_status_code>;
 #endif
 }  // namespace astl

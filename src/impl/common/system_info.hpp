@@ -50,6 +50,10 @@ auto ClearSessionWallClockCorrelation() -> void;
 auto GetHostWallClockCorrelation() -> astl::compat::optional<WallClockCorrelation>;
 auto GetActiveWallClockCorrelation() -> astl::compat::optional<WallClockCorrelation>;
 
+#ifdef __QNX__
+auto CaptureQnxPlatformInfo() -> PlatformInfoData;
+#endif
+
 auto GetActivePlatformInfo() -> const PlatformInfoData&;
 auto GetHostPlatformInfo() -> const PlatformInfoData&;
 auto GetLoadedPlatformInfo() -> std::shared_ptr<const PlatformInfoData>;

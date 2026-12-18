@@ -339,8 +339,9 @@ endif()
 
 option(ASTL_BUILD_SYSUTIL_SMOKE "Build the public-API system utilization runtime smoke test" OFF)
 if(ASTL_BUILD_SYSUTIL_SMOKE)
-  if(NOT ASTL_PROCFS OR NOT ASTL_BUILD_SHARED)
-    message(FATAL_ERROR "ASTL_BUILD_SYSUTIL_SMOKE requires ASTL_PROCFS and ASTL_BUILD_SHARED")
+  if(NOT ASTL_BUILD_SHARED OR NOT (ASTL_PROCFS OR ASTL_QNX_SYSUTIL))
+    message(
+      FATAL_ERROR "ASTL_BUILD_SYSUTIL_SMOKE requires ASTL_BUILD_SHARED and either ASTL_PROCFS or ASTL_QNX_SYSUTIL")
   endif()
   add_subdirectory(tests/sysutil_smoke)
 endif()

@@ -11,8 +11,8 @@
 #include "collector/i_collector.hpp"
 #include "collector/periodic_sampler.hpp"
 #include "common/collection_lifecycle.hpp"
+#include "common/qnx_memory_source.hpp"
 #include "qnx_sysutil/qnx_cpu_source.hpp"
-#include "qnx_sysutil/qnx_memory_source.hpp"
 
 namespace astl {
 class QnxSysutilCollector : public ICollector {

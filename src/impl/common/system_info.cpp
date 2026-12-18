@@ -20,13 +20,13 @@
 
 #include "astl_cxx_compat.hpp"
 
-#if defined(__GLIBC__)
+#ifdef __GLIBC__
 #  include <gnu/libc-version.h>
 #endif
-#if defined(__linux__)
+#ifdef __linux__
 #  include <sys/utsname.h>
 #endif
-#if defined(__unix__)
+#ifdef __unix__
 #  include <unistd.h>
 #endif
 
@@ -141,6 +141,7 @@ auto BuildCpuTypeFromArmStyleFields(const text::KeyValueMap& values) -> std::str
   return summary.str();
 }
 
+#ifndef __QNX__
 auto IsNameWithNumericSuffix(const std::string& name, std::string_view prefix) -> bool {
   if (name.rfind(prefix, 0) != 0 || name.size() == prefix.size()) {
     return false;
@@ -150,30 +151,30 @@ auto IsNameWithNumericSuffix(const std::string& name, std::string_view prefix) -
 }
 
 auto ReadSysconfUint32(int name) -> uint32_t {
-#if defined(__unix__)
+#  ifdef __unix__
   const auto value = sysconf(name);
   if (value > 0 && std::in_range<uint32_t>(value)) {
     return static_cast<uint32_t>(value);
   }
-#else
+#  else
   (void)name;
-#endif
+#  endif
   return 0;
 }
 
 auto ReadCpuCount() -> uint32_t {
-#if defined(_SC_NPROCESSORS_CONF)
+#  ifdef _SC_NPROCESSORS_CONF
   auto count = ReadSysconfUint32(_SC_NPROCESSORS_CONF);
   // cppcheck-suppress knownConditionTrueFalse - depends on compile-time configuration
   if (count != 0U) {
     return count;
   }
-#endif
-#if defined(_SC_NPROCESSORS_ONLN)
+#  endif
+#  ifdef _SC_NPROCESSORS_ONLN
   return ReadSysconfUint32(_SC_NPROCESSORS_ONLN);
-#else
+#  else
   return 0;
-#endif
+#  endif
 }
 
 auto ReadMemoryTotalBytes() -> uint64_t {
@@ -214,13 +215,13 @@ auto ReadCacheLineSizeFromSysfs() -> uint32_t {
 }
 
 auto ReadCacheLineSize() -> uint32_t {
-#if defined(_SC_LEVEL1_DCACHE_LINESIZE)
+#  ifdef _SC_LEVEL1_DCACHE_LINESIZE
   auto line_size = ReadSysconfUint32(_SC_LEVEL1_DCACHE_LINESIZE);
   // cppcheck-suppress knownConditionTrueFalse - depends on compile-time configuration
   if (line_size != 0U) {
     return line_size;
   }
-#endif
+#  endif
   return ReadCacheLineSizeFromSysfs();
 }
 
@@ -307,11 +308,11 @@ auto ReadSocketCount() -> uint32_t {
 }
 
 auto ReadLibcVersion() -> std::string {
-#if defined(__GLIBC__)
+#  ifdef __GLIBC__
   return std::string{"glibc "} + gnu_get_libc_version();
-#else
+#  else
   return {};
-#endif
+#  endif
 }
 
 auto ReadBootInfo() -> std::string {
@@ -369,6 +370,7 @@ auto ReadOsReleaseValue(const std::string& key) -> astl::compat::optional<std::s
 
   return parsed;
 }
+#endif  // !__QNX__
 
 }  // namespace
 
@@ -390,6 +392,9 @@ auto InferCpuTypeFromCpuInfoText(std::string_view cpuinfo_contents) -> std::stri
 namespace {
 
 auto CapturePlatformInfoFromSystem() -> PlatformInfoData {
+#ifdef __QNX__
+  return CaptureQnxPlatformInfo();
+#else
   PlatformInfoData info{};
 
   info.soc_name =
@@ -425,7 +430,7 @@ auto CapturePlatformInfoFromSystem() -> PlatformInfoData {
   info.huge_page_size_kb      = huge_pages_info.size_kb;
   info.transparent_huge_pages = text::ReadFirstTrimmedLine("/sys/kernel/mm/transparent_hugepage/enabled").value_or("");
 
-#if defined(__linux__)
+#  ifdef __linux__
   struct utsname uts_info{};
   if (uname(&uts_info) == 0) {
     info.kernel_name    = static_cast<const char*>(uts_info.sysname);
@@ -434,9 +439,10 @@ auto CapturePlatformInfoFromSystem() -> PlatformInfoData {
     info.hostname       = static_cast<const char*>(uts_info.nodename);
     info.architecture   = static_cast<const char*>(uts_info.machine);
   }
-#endif
+#  endif
 
   return info;
+#endif  // __QNX__
 }
 
 auto BuildPlatformInfoJson(const PlatformInfoData& info) -> astl::compat::expected<nlohmann::json, astl_status_code> {

@@ -162,10 +162,13 @@ target_sources(
           "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_sysutil_metric_builder.cpp")
 if(ASTL_INCLUDE_QNX_SYSUTIL)
   target_compile_definitions(${LIBRARY_NAME} PUBLIC ASTL_INCLUDE_QNX_SYSUTIL)
-  target_sources(
-    ${LIBRARY_NAME}
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_native_cpu_source.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_native_memory_source.cpp")
+  target_sources(${LIBRARY_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qnx_sysutil/qnx_native_cpu_source.cpp")
+endif()
+
+# Platform metadata is available even without live telemetry.
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  target_sources(${LIBRARY_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/common/qnx_system_info.cpp"
+                                         "${CMAKE_CURRENT_SOURCE_DIR}/common/qnx_native_memory_source.cpp")
 endif()
 
 if(ASTL_INCLUDE_PROCFS)
