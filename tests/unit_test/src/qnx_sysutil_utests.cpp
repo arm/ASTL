@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
 #include <sstream>
@@ -21,6 +22,7 @@
 #include "topology/topology_manager.hpp"
 
 namespace {
+using Field        = astl::QnxSysutilField;
 using CpuSelection = astl::compat::optional<size_t>;
 
 class QnxTestSink : public astl::IRawSampleSink {
@@ -53,7 +55,7 @@ class QnxTestSink : public astl::IRawSampleSink {
 auto CpuOperations(const std::vector<CpuSelection>& selected) -> astl::CollectionOperations {
   astl::OperationSequence reads;
   for (const auto cpu : selected) {
-    reads.push_back(std::make_unique<astl::QnxCpuReadOperation>(cpu));
+    reads.push_back(std::make_unique<astl::QnxSysutilReadOperation>(Field::CPU_UTILIZATION, cpu));
   }
   return {.operationsBeforeStart{},
           .operationsAtStart{},
@@ -72,7 +74,8 @@ auto Parameters(astl_collection_mode_t mode = ASTL_COLLECTION_MODE_IMMEDIATE) ->
 
 struct QnxFixture {
   astl::QnxSysutilTarget target{
-      std::vector<size_t>{0, 2}
+      std::vector<size_t>{0, 2},
+      true
   };
   astl::QnxCpuSnapshots current{
       {0, 100, 1000},
@@ -80,6 +83,9 @@ struct QnxFixture {
   };
   astl_status_code               status{ASTL_STATUS_SUCCESS};
   unsigned                       reads{};
+  astl::QnxMemorySnapshot        memory{1ULL << 34, 1ULL << 32};
+  astl_status_code               memory_status{ASTL_STATUS_SUCCESS};
+  unsigned                       memory_reads{};
   QnxTestSink                    sink;
   std::vector<astl::OperationId> ids;
   astl::QnxSysutilCollector      collector{
@@ -90,13 +96,24 @@ struct QnxFixture {
           return astl::compat::unexpected(status);
         }
         return current;
+                          },
+      [this]() -> astl::compat::expected<astl::QnxMemorySnapshot, astl_status_code> {
+        ++memory_reads;
+        if (memory_status != ASTL_STATUS_SUCCESS) {
+          return astl::compat::unexpected(memory_status);
+        }
+        return memory;
                           }
   };
 
   QnxFixture() { collector.SetRawSampleSink(&sink); }
-  void Configure(astl_collection_mode_t           mode     = ASTL_COLLECTION_MODE_IMMEDIATE,
-                 const std::vector<CpuSelection>& selected = {astl::compat::nullopt, size_t{0}, size_t{2}}) {
+  void Configure(astl_collection_mode_t           mode          = ASTL_COLLECTION_MODE_IMMEDIATE,
+                 const std::vector<CpuSelection>& selected      = {astl::compat::nullopt, size_t{0}, size_t{2}},
+                 std::initializer_list<Field>     memory_fields = {}) {
     auto operations = CpuOperations(selected);
+    for (const auto field : memory_fields) {
+      operations.operationsOnSample.push_back(std::make_unique<astl::QnxSysutilReadOperation>(field));
+    }
     ids.clear();
     for (const auto& operation : operations.operationsOnSample) {
       ids.push_back(operation->GetId());
@@ -186,6 +203,7 @@ TEST_CASE("QNX selected CPUs share one snapshot and keep sparse logical IDs", "[
   fixture.Advance();
   REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
   CHECK(fixture.reads == 2);
+  CHECK(fixture.memory_reads == 0);
   REQUIRE(fixture.sink.samples.size() == fixture.ids.size());
   CHECK(fixture.sink.batches == 1);
   CHECK(fixture.sink.target == &fixture.target);
@@ -198,6 +216,103 @@ TEST_CASE("QNX selected CPUs share one snapshot and keep sparse logical IDs", "[
     CHECK(fixture.sink.samples[index].operation_id == fixture.ids[index]);
     CHECK(fixture.sink.samples[index].raw_tick == fixture.sink.samples.front().raw_tick);
   }
+}
+
+TEST_CASE("QNX memory metrics share one immediate reading without accessing CPU clocks", "[qnx_sysutil]") {
+  QnxFixture fixture;
+  fixture.status = ASTL_STATUS_INTERNAL_ERROR;
+  fixture.Configure(ASTL_COLLECTION_MODE_IMMEDIATE, {},
+                    {Field::MEMORY_TOTAL, Field::MEMORY_USED, Field::MEMORY_UTILIZATION});
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  CHECK(fixture.reads == 0);
+  CHECK(fixture.memory_reads == 1);
+  CHECK(fixture.sink.batches == 1);
+  const auto& samples = fixture.sink.samples;
+  REQUIRE(samples.size() == 3);
+  CHECK(samples[0].get<uint64_t>() == (1ULL << 34));
+  CHECK(samples[1].get<uint64_t>() == (3ULL << 32));
+  CHECK(samples[2].get<double>() == Catch::Approx(75.0));
+  for (size_t index = 0; index < samples.size(); ++index) {
+    CHECK(samples[index].operation_id == fixture.ids[index]);
+    CHECK(samples[index].raw_tick == samples.front().raw_tick);
+  }
+}
+
+TEST_CASE("QNX memory utilization uses current byte counts including extremes", "[qnx_sysutil]") {
+  QnxFixture fixture;
+  fixture.Configure(ASTL_COLLECTION_MODE_IMMEDIATE, {}, {Field::MEMORY_UTILIZATION});
+  fixture.memory = {3, 2};
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  fixture.memory = {3, 3};
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  fixture.memory = {std::numeric_limits<uint64_t>::max(), 0};
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 3);
+  CHECK(fixture.sink.samples[0].get<double>() == Catch::Approx(100.0 / 3.0));
+  CHECK(fixture.sink.samples[1].get<double>() == 0.0);
+  CHECK(fixture.sink.samples[2].get<double>() == 100.0);
+  CHECK(fixture.memory_reads == 3);
+  CHECK(fixture.reads == 0);
+}
+
+TEST_CASE("QNX mixed reads emit memory during CPU warm-up and dropped CPU intervals", "[qnx_sysutil]") {
+  QnxFixture fixture;
+  fixture.Configure(ASTL_COLLECTION_MODE_IMMEDIATE, {astl::compat::nullopt}, {Field::MEMORY_USED});
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 1);
+  CHECK(fixture.sink.samples.front().operation_id == fixture.ids[1]);
+  CHECK(fixture.sink.outcomes.at(fixture.ids[0]) == astl::EmptyResultReason::NO_NEW_SAMPLE);
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 2);
+  CHECK(fixture.sink.outcomes.at(fixture.ids[0]) == astl::EmptyResultReason::SAMPLE_DROPPED);
+  fixture.Advance();
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 4);
+  CHECK(fixture.sink.samples[2].get<double>() == Catch::Approx(50.0));
+  CHECK(fixture.sink.samples[3].get<uint64_t>() == (3ULL << 32));
+  CHECK(fixture.sink.samples[2].raw_tick == fixture.sink.samples[3].raw_tick);
+  CHECK(fixture.sink.batches == 3);
+  CHECK(fixture.memory_reads == 3);
+  CHECK(fixture.reads == 3);
+}
+
+TEST_CASE("QNX failed memory reads reject the batch and reset the CPU interval", "[qnx_sysutil]") {
+  QnxFixture fixture;
+  fixture.Configure(ASTL_COLLECTION_MODE_IMMEDIATE, {size_t{2}}, {Field::MEMORY_UTILIZATION});
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  fixture.sink.samples.clear();
+  fixture.Advance();
+  auto expected = ASTL_STATUS_BAD_CONFIGURATION;
+  SECTION("no total") { fixture.memory = {0, 0}; }
+  SECTION("available exceeds total") { fixture.memory = {100, 101}; }
+  SECTION("native error") { expected = fixture.memory_status = ASTL_STATUS_INTERNAL_ERROR; }
+  CHECK(fixture.collector.ReadImmediate() == expected);
+  CHECK(fixture.sink.samples.empty());
+  fixture.memory        = {100, 90};
+  fixture.memory_status = ASTL_STATUS_SUCCESS;
+  fixture.Advance();
+  REQUIRE(fixture.collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 1);
+  CHECK(fixture.sink.samples.front().get<double>() == Catch::Approx(10.0));
+  CHECK(fixture.sink.outcomes.at(fixture.ids[0]) == astl::EmptyResultReason::NO_NEW_SAMPLE);
+}
+
+TEST_CASE("QNX snapshot resume primes CPU without emitting memory before the resume marker", "[qnx_sysutil]") {
+  QnxFixture fixture;
+  fixture.Configure(ASTL_COLLECTION_MODE_SNAPSHOT, {size_t{2}}, {Field::MEMORY_USED});
+  REQUIRE(fixture.collector.StartCollection() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.samples.size() == 1);
+  REQUIRE(fixture.collector.PauseCollection() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.collector.ResumeCollection() == ASTL_STATUS_SUCCESS);
+  REQUIRE(fixture.sink.records.size() == 3);
+  CHECK(fixture.sink.markers.size() == 2);
+  CHECK(fixture.memory_reads == 1);
+  fixture.Advance();
+  REQUIRE(fixture.collector.StopCollection() == ASTL_STATUS_SUCCESS);
+  CHECK(fixture.memory_reads == 2);
+  REQUIRE(fixture.sink.samples.size() == 3);
+  CHECK(fixture.sink.samples[1].get<double>() == 100.0);
+  CHECK(fixture.sink.samples[2].operation_id == fixture.ids[1]);
 }
 
 TEST_CASE("QNX dropped intervals preserve real baselines and unaffected CPU samples", "[qnx_sysutil]") {
@@ -321,6 +436,10 @@ TEST_CASE("QNX configuration rejects foreign operations and missing selected CPU
     operations.operationsOnSample.clear();
     operations.operationsOnSample.push_back(std::make_unique<astl::Operation>());
   }
+  SECTION("memory is system-wide") {
+    operations.operationsOnSample.push_back(
+        std::make_unique<astl::QnxSysutilReadOperation>(Field::MEMORY_USED, size_t{0}));
+  }
   SECTION("offline CPU within index range") { operations = CpuOperations({size_t{1}}); }
   SECTION("unknown CPU") { operations = CpuOperations({size_t{100}}); }
   CHECK(fixture.collector.ConfigureCollection(astl::CollectionConfiguration{&fixture.target, std::move(operations),
@@ -331,7 +450,8 @@ TEST_CASE("QNX configuration rejects foreign operations and missing selected CPU
 
 TEST_CASE("QNX immediate reads use the common manager's typed empty outcomes", "[qnx_sysutil]") {
   astl::QnxSysutilTarget target{
-      std::vector<size_t>{0, 2}
+      std::vector<size_t>{0, 2},
+      false
   };
   astl::QnxCpuSnapshots current{
       {0, 100, 1000},
@@ -387,7 +507,7 @@ TEST_CASE("QNX immediate reads use the common manager's typed empty outcomes", "
 }
 
 TEST_CASE("QNX sampling joins before clearing or destroying collector state", "[qnx_sysutil]") {
-  astl::QnxSysutilTarget  target{std::vector<size_t>{0}};
+  astl::QnxSysutilTarget  target{std::vector<size_t>{0}, false};
   std::mutex              mutex;
   std::condition_variable sampled;
   unsigned                reads = 0;
@@ -425,11 +545,12 @@ TEST_CASE("QNX sampling joins before clearing or destroying collector state", "[
   }
 }
 
-TEST_CASE("QNX sysutil registers only portable CPU metrics with stable identities", "[qnx_sysutil]") {
+TEST_CASE("QNX sysutil registers portable CPU and memory metrics with stable identities", "[qnx_sysutil]") {
   const auto configuration = astl::AstlConfiguration::CreateConfiguration();
   REQUIRE(configuration.has_value());
   astl::QnxSysutilTarget target{
-      std::vector<size_t>{0, 2}
+      std::vector<size_t>{0, 2},
+      true
   };
   const astl::Capabilities capabilities{{astl::CollectorCapability{astl::CollectorType::QNX_SYSUTIL}},
                                         {astl::SystemCapability{}}};
@@ -443,32 +564,83 @@ TEST_CASE("QNX sysutil registers only portable CPU metrics with stable identitie
                                           &manager) == ASTL_STATUS_SUCCESS);
   const auto metrics = manager.GetAvailableMetrics(&target);
   REQUIRE(metrics.has_value());
-  REQUIRE(metrics->size() == 3);
+  REQUIRE(metrics->size() == 6);
   std::vector<std::string> names;
   for (const auto* metric : *metrics) {
     astl_metric_props_t props{};
     REQUIRE(manager.GetProperties(metric, &props) == ASTL_STATUS_SUCCESS);
     names.emplace_back(props.name);
-    CHECK(props.value_type == ASTL_VALUE_FLOAT64);
-    CHECK(props.units == ASTL_UNITS_PERCENT);
+    const bool percent = names.back().ends_with(".utilization");
+    CHECK(props.value_type == (percent ? ASTL_VALUE_FLOAT64 : ASTL_VALUE_UINT64));
+    CHECK(props.units == (percent ? ASTL_UNITS_PERCENT : ASTL_UNITS_BYTES));
     CHECK(props.metric_type == ASTL_METRIC_VALUE);
   }
   std::ranges::sort(names);
-  CHECK(names == std::vector<std::string>{"cpu.0.utilization", "cpu.2.utilization", "cpu.total.utilization"});
+  CHECK(names == std::vector<std::string>{"cpu.0.utilization", "cpu.2.utilization", "cpu.total.utilization",
+                                          "memory.total", "memory.used", "memory.utilization"});
   const auto groups = manager.GetMetricGroups(&target);
   REQUIRE(groups.has_value());
-  REQUIRE(groups->size() == 1);
-  astl_metric_group_props_t group{};
-  REQUIRE(manager.GetMetricGroupProperties(groups->front(), &group) == ASTL_STATUS_SUCCESS);
-  CHECK(std::string{group.name} == "cpu");
-  const auto grouped_metrics = manager.GetMetricsInGroup(groups->front());
-  REQUIRE(grouped_metrics.has_value());
-  CHECK(grouped_metrics->size() == 3);
+  REQUIRE(groups->size() == 2);
+  for (const auto* handle : *groups) {
+    astl_metric_group_props_t group{};
+    REQUIRE(manager.GetMetricGroupProperties(handle, &group) == ASTL_STATUS_SUCCESS);
+    const auto grouped_metrics = manager.GetMetricsInGroup(handle);
+    REQUIRE(grouped_metrics.has_value());
+    REQUIRE(grouped_metrics->size() == 3);
+    for (const auto* metric : *grouped_metrics) {
+      astl_metric_props_t props{};
+      REQUIRE(manager.GetProperties(metric, &props) == ASTL_STATUS_SUCCESS);
+      CHECK(std::string_view{props.name}.starts_with(std::string{group.name} + "."));
+    }
+  }
   CHECK(target.Processors() == std::vector<size_t>{0, 2});
   CHECK(target.Name() == "sysutil");
   CHECK(target.GetCollectorType() == astl::CollectorType::QNX_SYSUTIL);
   CHECK(astl::GetStableTargetKey(target) == "qnx_sysutil__sysutil");
 }
+
+TEST_CASE("QNX can collect memory when CPU clocks are unavailable", "[qnx_sysutil]") {
+  const auto configuration = astl::AstlConfiguration::CreateConfiguration();
+  REQUIRE(configuration.has_value());
+  astl::QnxSysutilTarget       target{{}, true};
+  const astl::Capabilities     capabilities{{astl::CollectorCapability{astl::CollectorType::QNX_SYSUTIL}},
+                                            {astl::SystemCapability{}}};
+  astl::MetricManager          manager{capabilities, {{"memory", "Memory"}}};
+  const astl::BackendTargetMap targets{
+      {astl::CollectorType::QNX_SYSUTIL, {&target}}
+  };
+  REQUIRE(astl::RegisterQnxSysutilMetrics(*configuration, targets, &manager) == ASTL_STATUS_SUCCESS);
+  const auto handles = manager.GetAvailableMetrics(&target);
+  REQUIRE(handles.has_value());
+  REQUIRE(handles->size() == 3);
+  auto operations = manager.GetRequiredOperations(*handles, &target);
+  REQUIRE(operations.has_value());
+  QnxTestSink               sink;
+  astl::QnxSysutilCollector collector{{}, {}, [] { return astl::QnxMemorySnapshot{1000, 250}; }};
+  collector.SetRawSampleSink(&sink);
+  REQUIRE(collector.ConfigureCollection(astl::CollectionConfiguration{&target, std::move(*operations), Parameters()}) ==
+          ASTL_STATUS_SUCCESS);
+  REQUIRE(collector.ReadImmediate() == ASTL_STATUS_SUCCESS);
+  REQUIRE(sink.samples.size() == 3);
+  for (size_t i = 0; i < handles->size(); ++i) {
+    astl_metric_props_t props{};
+    REQUIRE(manager.GetProperties((*handles)[i], &props) == ASTL_STATUS_SUCCESS);
+    const std::string_view name{props.name};
+    if (name == "memory.utilization") {
+      CHECK(sink.samples[i].get<double>() == Catch::Approx(75.0));
+    } else {
+      CHECK(sink.samples[i].get<uint64_t>() == (name == "memory.total" ? 1000 : 750));
+    }
+  }
+}
+
+#ifdef ASTL_INCLUDE_QNX_SYSUTIL
+TEST_CASE("QNX memory manager returns consistent byte counts", "[qnx_sysutil][native]") {
+  const auto memory = astl::ReadQnxMemorySnapshot();
+  REQUIRE(memory.has_value());
+  CHECK(memory->IsValid());
+}
+#endif
 
 TEST_CASE("QNX sysutil allowlist follows native build availability", "[qnx_sysutil]") {
   ScopedOption selected(astl::RuntimeOptions().collectors, "qnx_sysutil");
@@ -557,7 +729,9 @@ TEST_CASE("QNX pause markers preserve time-weighted summaries through replay", "
   REQUIRE(configuration.has_value());
   const astl::Capabilities capabilities{{astl::CollectorCapability{astl::CollectorType::QNX_SYSUTIL}},
                                         {astl::SystemCapability{}}};
-  astl::MetricManager      manager{capabilities, {{"cpu", "CPU"}}};
+  astl::MetricManager      manager{
+      capabilities, {{"cpu", "CPU"}, {"memory", "Memory"}}
+  };
   REQUIRE(astl::RegisterQnxSysutilMetrics(*configuration,
                                           {
                                               {astl::CollectorType::QNX_SYSUTIL, {&fixture.target}}

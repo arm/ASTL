@@ -1537,14 +1537,16 @@ TEST_CASE("Serialize(MetricHandle) rejects unsupported metric types", "[MetricHa
   REQUIRE(Serialize(handle, cache_stream) == ASTL_STATUS_INTERNAL_ERROR);
 }
 
-TEST_CASE("QNX sysutil topology metrics and percentages replay without native clock access",
+TEST_CASE("QNX sysutil CPU and memory samples replay without native access",
           "[MetricManager][protobuf][qnx_sysutil][loaded-session]") {
   const auto configuration = astl::AstlConfiguration::CreateConfiguration();
   REQUIRE(configuration.has_value());
   astl::BackendTargets targets;
-  targets.push_back(std::make_unique<astl::QnxSysutilTarget>(std::vector<size_t>{0, 2}));
+  targets.push_back(std::make_unique<astl::QnxSysutilTarget>(std::vector<size_t>{0, 2}, true));
   const auto*         target = targets.front().get();
-  astl::MetricManager manager{MakeCaps(astl::CollectorType::QNX_SYSUTIL), {{"cpu", "CPU"}}};
+  astl::MetricManager manager{
+      MakeCaps(astl::CollectorType::QNX_SYSUTIL), {{"cpu", "CPU"}, {"memory", "Memory"}}
+  };
   REQUIRE(astl::RegisterQnxSysutilMetrics(*configuration,
                                           {
                                               {astl::CollectorType::QNX_SYSUTIL, {target}}
@@ -1552,20 +1554,34 @@ TEST_CASE("QNX sysutil topology metrics and percentages replay without native cl
                                           &manager) == ASTL_STATUS_SUCCESS);
   const auto handles = manager.GetAvailableMetrics(target);
   REQUIRE(handles.has_value());
-  REQUIRE(handles->size() == 3);
+  REQUIRE(handles->size() == 6);
   const auto operations = manager.GetRequiredOperations(*handles, target);
   REQUIRE(operations.has_value());
-  REQUIRE(operations->operationsOnSample.size() == 3);
+  REQUIRE(operations->operationsOnSample.size() == 6);
   astl::ClockCorrelationMap   correlations;
   std::vector<RawSampledData> raw;
   for (const auto& operation : operations->operationsOnSample) {
-    const auto* read = dynamic_cast<const astl::QnxCpuReadOperation*>(operation.get());
+    const auto* read = dynamic_cast<const astl::QnxSysutilReadOperation*>(operation.get());
     REQUIRE(read != nullptr);
-    double value = 25.0;
-    if (read->cpu) {
-      value = *read->cpu == 0 ? 50.0 : 0.0;
+    switch (read->field) {
+      case astl::QnxSysutilField::CPU_UTILIZATION: {
+        double value = 25.0;
+        if (read->cpu) {
+          value = *read->cpu == 0 ? 50.0 : 0.0;
+        }
+        raw.push_back(MakeSample(operation->GetId(), AstlValue{value}, 1000));
+        break;
+      }
+      case astl::QnxSysutilField::MEMORY_TOTAL:
+        raw.push_back(MakeSample(operation->GetId(), AstlValue{uint64_t{1} << 34}, 1000));
+        break;
+      case astl::QnxSysutilField::MEMORY_USED:
+        raw.push_back(MakeSample(operation->GetId(), AstlValue{uint64_t{3} << 32}, 1000));
+        break;
+      case astl::QnxSysutilField::MEMORY_UTILIZATION:
+        raw.push_back(MakeSample(operation->GetId(), AstlValue{75.0}, 1000));
+        break;
     }
-    raw.push_back(MakeSample(operation->GetId(), AstlValue{value}, 1000));
     correlations[operation->GetId()] =
         astl::OperationClockCorrelation{astl::ProcessedSampleTimestamp{std::chrono::nanoseconds{0}}, uint64_t{0},
                                         astl::MakeTickRatio<astl::SampleMicroseconds>()};
@@ -1603,24 +1619,28 @@ TEST_CASE("QNX sysutil topology metrics and percentages replay without native cl
       {restored_target, std::move(*restored_raw)}
   };
   REQUIRE((*restored)->ProcessRawSamples(samples) == ASTL_STATUS_SUCCESS);
-  REQUIRE(sink.samples.size() == 3);
-  std::unordered_map<std::string, double> actual;
+  REQUIRE(sink.samples.size() == 6);
+  std::unordered_map<std::string, AstlValue> actual;
   for (size_t index = 0; index < sink.samples.size(); ++index) {
-    actual.emplace(sink.producers[index]->Name(), std::get<double>(sink.samples[index].value.value));
+    actual.emplace(sink.producers[index]->Name(), sink.samples[index].value);
     CHECK(sink.samples[index].timestamp.time_since_epoch().count() == 1'000'000);
   }
-  CHECK(actual == std::unordered_map<std::string, double>{
-                      {"cpu.total.utilization", 25.0},
-                      {"cpu.0.utilization",     50.0},
-                      {"cpu.2.utilization",     0.0 }
+  CHECK(actual == std::unordered_map<std::string, AstlValue>{
+                      {"cpu.total.utilization", AstlValue{25.0}             },
+                      {"cpu.0.utilization",     AstlValue{50.0}             },
+                      {"cpu.2.utilization",     AstlValue{0.0}              },
+                      {"memory.total",          AstlValue{uint64_t{1} << 34}},
+                      {"memory.used",           AstlValue{uint64_t{3} << 32}},
+                      {"memory.utilization",    AstlValue{75.0}             }
   });
   const auto restored_handles = (*restored)->GetAvailableMetrics(restored_target);
   REQUIRE(restored_handles.has_value());
   for (const auto* handle : *restored_handles) {
     astl_metric_props_t properties{};
     REQUIRE((*restored)->GetProperties(handle, &properties) == ASTL_STATUS_SUCCESS);
-    CHECK(properties.units == ASTL_UNITS_PERCENT);
-    CHECK(properties.value_type == ASTL_VALUE_FLOAT64);
+    const bool percent = std::string_view{properties.name}.ends_with(".utilization");
+    CHECK(properties.units == (percent ? ASTL_UNITS_PERCENT : ASTL_UNITS_BYTES));
+    CHECK(properties.value_type == (percent ? ASTL_VALUE_FLOAT64 : ASTL_VALUE_UINT64));
     CHECK(properties.metric_type == ASTL_METRIC_VALUE);
   }
 }

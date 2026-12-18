@@ -12,11 +12,13 @@
 #include "collector/periodic_sampler.hpp"
 #include "common/collection_lifecycle.hpp"
 #include "qnx_sysutil/qnx_cpu_source.hpp"
+#include "qnx_sysutil/qnx_memory_source.hpp"
 
 namespace astl {
 class QnxSysutilCollector : public ICollector {
  public:
-  QnxSysutilCollector(std::vector<size_t> processors, QnxCpuSnapshotReader read_snapshot);
+  QnxSysutilCollector(std::vector<size_t> processors, QnxCpuSnapshotReader read_cpu,
+                      QnxMemorySnapshotReader read_memory = {});
   ~QnxSysutilCollector() override;
   QnxSysutilCollector(const QnxSysutilCollector&)                    = delete;
   auto operator=(const QnxSysutilCollector&) -> QnxSysutilCollector& = delete;
@@ -37,12 +39,14 @@ class QnxSysutilCollector : public ICollector {
  private:
   using CollectionState = CollectionLifecycleState;
   auto ValidateOperations(const OperationSequence& operations) const -> astl_status_code;
+  auto ReadCpuFrame() -> astl::compat::expected<QnxCpuSnapshots, astl_status_code>;
   auto ExecuteCollectionOperations(const OperationSequence& operations) -> astl_status_code;
   auto EmitLifecycleMarker(RawSampledData marker) -> astl_status_code;
   auto StopIntervalSampling() -> void;
 
   const std::vector<size_t> _processors;
-  QnxCpuSnapshotReader      _read_snapshot;
+  QnxCpuSnapshotReader      _read_cpu;
+  QnxMemorySnapshotReader   _read_memory;
   // Only the preceding observation is retained; raw/processed history belongs to ASTL's existing sinks.
   QnxCpuSnapshots                                 _previous;
   IRawSampleSink*                                 _sample_sink{nullptr};

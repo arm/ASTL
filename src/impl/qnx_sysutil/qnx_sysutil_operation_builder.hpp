@@ -12,24 +12,31 @@
 #include "target.hpp"
 
 namespace astl {
-// No CPU index selects the whole-system total, normalized to 0..100 percent.
-struct QnxCpuReadOperation : Operation {
+enum class QnxSysutilField { CPU_UTILIZATION, MEMORY_TOTAL, MEMORY_USED, MEMORY_UTILIZATION };
+
+struct QnxSysutilReadOperation : Operation {
+  QnxSysutilField field;
+  // An absent CPU index selects the aggregate for CPU_UTILIZATION.
   astl::compat::optional<size_t> cpu;
-  explicit QnxCpuReadOperation(astl::compat::optional<size_t> selected_cpu) : cpu(selected_cpu) {}
+  explicit QnxSysutilReadOperation(QnxSysutilField selected_field, astl::compat::optional<size_t> selected_cpu = {})
+      : field(selected_field), cpu(selected_cpu) {}
 };
-class QnxCpuOperationBuilder {
+
+class QnxSysutilOperationBuilder {
  public:
-  explicit QnxCpuOperationBuilder(astl::compat::optional<size_t> cpu) : _cpu(cpu) {}
+  explicit QnxSysutilOperationBuilder(QnxSysutilField field, astl::compat::optional<size_t> cpu = {})
+      : _field(field), _cpu(cpu) {}
   auto BuildOperations(const ITarget* target) const -> astl::compat::expected<OperationSequence, astl_status_code> {
     if (target == nullptr || target->GetCollectorType() != CollectorType::QNX_SYSUTIL) {
       return astl::compat::unexpected(ASTL_STATUS_BAD_ARGUMENT);
     }
     OperationSequence operations;
-    operations.push_back(std::make_unique<QnxCpuReadOperation>(_cpu));
+    operations.push_back(std::make_unique<QnxSysutilReadOperation>(_field, _cpu));
     return operations;
   }
 
  private:
+  QnxSysutilField                _field;
   astl::compat::optional<size_t> _cpu;
 };
 }  // namespace astl

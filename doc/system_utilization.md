@@ -6,14 +6,16 @@ SPDX-License-Identifier: Apache-2.0
 
 # System utilization
 
-The procfs collector exposes CPU and physical-memory utilization through the
-`sysutil` target. Select this backend with `ASTL_COLLECTORS=procfs` and set
-`ASTL_CONFIG_DIR` only when replacing the bundled configuration. The C, Python, and Go
-discovery APIs expose the same names; no additional API calls are required.
+Linux, Windows and QNX expose CPU and physical-memory utilization through the
+`sysutil` target. Select the backend with `ASTL_COLLECTORS=procfs` on Linux,
+`ASTL_COLLECTORS=windows_pdh` on [Windows](windows_pdh_system_collector.md) or
+`ASTL_COLLECTORS=qnx_sysutil` on [QNX](qnx.md#cpu-and-memory-utilization).
+Set `ASTL_CONFIG_DIR` only when replacing the bundled configuration. The C,
+Python and Go discovery APIs expose the same names.
 
 ## Migration
 
-The previous target and utilization metric names are removed without aliases.
+The previous procfs target and utilization metric names are removed without aliases.
 Update application target lookups, metric filters, and any application
 configuration that refers to the old names.
 
@@ -34,14 +36,16 @@ should discover metrics by name rather than construct IDs.
 
 CPU percentages use float64 values in the `cpu` group. Aggregate utilization is
 `cpu.total.utilization`; `cpu.N.utilization` measures logical processor N, not
-necessarily a physical core. Utilization is derived from changes in `/proc/stat`
-CPU times between samples, with idle plus iowait counted as idle. Two samples are
-required to calculate a percentage.
+necessarily a physical core. On Linux, ASTL derives utilization from changes in
+`/proc/stat` CPU times between samples and counts idle plus iowait as idle.
+CPU percentages require two observations.
 
 Memory metrics belong to the `memory` group. `memory.total` and `memory.used`
-are uint64 byte values. Used memory is `MemTotal - MemAvailable` from
-`/proc/meminfo`; `memory.utilization` is float64 percent, calculated as
-`100 * used / total`. Memory metrics support immediate reads.
+are uint64 byte values. Used memory is total minus available physical memory.
+Linux uses `MemTotal - MemAvailable` from `/proc/meminfo`, Windows uses
+`GlobalMemoryStatusEx` and QNX uses the memory manager's `_MEM_INFO` response.
+Availability is OS-specific. `memory.utilization` is float64 percent, calculated
+as `100 * used / total`. Memory metrics support immediate reads.
 
 ## Procfs metric configuration
 

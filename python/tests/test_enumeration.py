@@ -56,7 +56,7 @@ def test_system_utilization_metrics_are_discoverable(embedded):
         env.pop("ASTL_CONFIG_DIR", None)
     else:
         env["ASTL_CONFIG_DIR"] = str(Path(__file__).resolve().parents[2] / "config")
-    # Known unavailable backends are skipped; QNX provides CPU metrics without memory metrics.
+    # Known unavailable backends are skipped.
     env["ASTL_COLLECTORS"] = "procfs,windows_pdh,qnx_sysutil"
     result = subprocess.run([sys.executable, "-c", """
 import astl
@@ -68,8 +68,9 @@ metrics = {metric.name for metric in astl.get_metrics(system_targets[0])}
 assert "cpu.total.utilization" in metrics, metrics
 assert any(name.startswith("cpu.") and name.split(".")[1].isdigit()
            and name.endswith(".utilization") for name in metrics), metrics
+assert {"memory.total", "memory.used", "memory.utilization"} <= metrics, metrics
 if not sys.platform.startswith("qnx"):
-    assert {"memory.total", "memory.used", "memory.utilization", "cpu.0.utilization"} <= metrics, metrics
+    assert "cpu.0.utilization" in metrics, metrics
 assert not {"meminfo.MemTotal", "meminfo.MemUsed", "meminfo.utilization",
             "stat.cpu.utilization", "stat.cpu0.utilization"} & metrics
 """], env=env, capture_output=True, text=True)

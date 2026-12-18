@@ -22,10 +22,41 @@ auto QnxNativeNow() -> uint64_t {
   return static_cast<uint64_t>(
       std::chrono::time_point_cast<SampleMicroseconds>(std::chrono::steady_clock::now()).time_since_epoch().count());
 }
+
+auto IsCpuRead(const std::unique_ptr<Operation>& operation) -> bool {
+  // All phases are validated by ConfigureCollection.
+  return dynamic_cast<const QnxSysutilReadOperation&>(*operation).field == QnxSysutilField::CPU_UTILIZATION;
+}
+
+auto CpuValue(const QnxSysutilReadOperation& read, const QnxCpuSnapshots& previous, const QnxCpuSnapshots& current)
+    -> astl::compat::optional<double> {
+  if (previous.empty()) {
+    return astl::compat::nullopt;
+  }
+  if (!read.cpu) {
+    return CalculateQnxTotalCpuUtilization(previous, current);
+  }
+  // Configuration and ReadCpuFrame guarantee this logical ID is present in both sorted frames.
+  const auto cpu      = std::ranges::lower_bound(current, *read.cpu, {}, &QnxCpuSnapshot::cpu);
+  const auto position = static_cast<size_t>(cpu - current.begin());
+  return CalculateQnxCpuUtilization(previous[position], *cpu);
+}
+
+auto MemoryValue(QnxSysutilField field, const QnxMemorySnapshot& memory) -> AstlValue {
+  if (field == QnxSysutilField::MEMORY_TOTAL) {
+    return AstlValue{memory.total};
+  }
+  const auto used = memory.total - memory.available;
+  if (field == QnxSysutilField::MEMORY_USED) {
+    return AstlValue{used};
+  }
+  return AstlValue{100.0 * (static_cast<double>(used) / static_cast<double>(memory.total))};
+}
 }  // namespace
 
-QnxSysutilCollector::QnxSysutilCollector(std::vector<size_t> processors, QnxCpuSnapshotReader read_snapshot)
-    : _processors(std::move(processors)), _read_snapshot(std::move(read_snapshot)) {}
+QnxSysutilCollector::QnxSysutilCollector(std::vector<size_t> processors, QnxCpuSnapshotReader read_cpu,
+                                         QnxMemorySnapshotReader read_memory)
+    : _processors(std::move(processors)), _read_cpu(std::move(read_cpu)), _read_memory(std::move(read_memory)) {}
 QnxSysutilCollector::~QnxSysutilCollector() { StopIntervalSampling(); }
 
 auto QnxSysutilCollector::GetCapabilities() const -> CollectorCapability {
@@ -38,9 +69,31 @@ auto QnxSysutilCollector::SetRawSampleSink(IRawSampleSink* raw_sample_sink) -> v
 
 auto QnxSysutilCollector::ValidateOperations(const OperationSequence& operations) const -> astl_status_code {
   for (const auto& operation : operations) {
-    const auto* read = dynamic_cast<const QnxCpuReadOperation*>(operation.get());
-    if (read == nullptr || (read->cpu && !std::binary_search(_processors.begin(), _processors.end(), *read->cpu))) {
+    const auto* read = dynamic_cast<const QnxSysutilReadOperation*>(operation.get());
+    if (read == nullptr) {
       return ASTL_STATUS_BAD_ARGUMENT;
+    }
+    switch (read->field) {
+      case QnxSysutilField::CPU_UTILIZATION:
+        if (!_read_cpu || _processors.empty()) {
+          return ASTL_STATUS_BAD_CONFIGURATION;
+        }
+        if (read->cpu && !std::binary_search(_processors.begin(), _processors.end(), *read->cpu)) {
+          return ASTL_STATUS_BAD_ARGUMENT;
+        }
+        break;
+      case QnxSysutilField::MEMORY_TOTAL:
+      case QnxSysutilField::MEMORY_USED:
+      case QnxSysutilField::MEMORY_UTILIZATION:
+        if (!_read_memory) {
+          return ASTL_STATUS_BAD_CONFIGURATION;
+        }
+        if (read->cpu) {
+          return ASTL_STATUS_BAD_ARGUMENT;
+        }
+        break;
+      default:
+        return ASTL_STATUS_BAD_ARGUMENT;
     }
   }
   return ASTL_STATUS_SUCCESS;
@@ -52,7 +105,7 @@ auto QnxSysutilCollector::ConfigureCollection(CollectionConfiguration&& configur
       _collection_state != CollectionState::STOPPED) {
     return ASTL_STATUS_BAD_CONFIGURATION;
   }
-  if (!_read_snapshot || _processors.empty() || !std::ranges::is_sorted(_processors) ||
+  if (!std::ranges::is_sorted(_processors) ||
       std::adjacent_find(_processors.begin(), _processors.end()) != _processors.end() ||
       configuration.Target() == nullptr || configuration.Target()->GetCollectorType() != CollectorType::QNX_SYSUTIL) {
     return ASTL_STATUS_BAD_CONFIGURATION;
@@ -117,12 +170,14 @@ auto QnxSysutilCollector::ResumeCollection() -> astl_status_code {
     return status;
   }
   _previous.clear();
-  // Snapshot mode has no periodic read to prime the new interval before StopCollection.
-  if (_configuration->CollectionParams().collection_mode == ASTL_COLLECTION_MODE_SNAPSHOT) {
-    if (const auto status = ExecuteCollectionOperations(_configuration->Operations().operationsOnSample);
-        status != ASTL_STATUS_SUCCESS) {
-      return status;
+  // Prime only CPU counters. A memory sample here would precede the resume marker.
+  if (_configuration->CollectionParams().collection_mode == ASTL_COLLECTION_MODE_SNAPSHOT &&
+      std::ranges::any_of(_configuration->Operations().operationsOnSample, IsCpuRead)) {
+    auto snapshot = ReadCpuFrame();
+    if (!snapshot) {
+      return snapshot.error();
     }
+    _previous = std::move(*snapshot);
   }
   return collector_detail::ResumeCollectionLifecycle(_collection_state, _periodic_sampler.get(), [this] {
     return EmitLifecycleMarker(RawSampledData::ResumeMarker(ClockMonotonicRaw::now()));
@@ -164,27 +219,59 @@ auto QnxSysutilCollector::GetNativeClockSnapshot() -> astl::compat::expected<Clo
   return CaptureOperationClockSnapshot(_configuration, &QnxNativeNow, "QnxSysutilCollector");
 }
 
-auto QnxSysutilCollector::ExecuteCollectionOperations(const OperationSequence& operations) -> astl_status_code {
-  if (operations.empty()) {
-    return ASTL_STATUS_SUCCESS;
-  }
-  // Clear stale diagnostics even when acquisition fails before producing a frame.
-  if (_sample_sink) {
-    for (const auto& operation : operations) {
-      _sample_sink->SinkRawSampleOutcome(_configuration->Target(), operation->GetId(), EmptyResultReason::UNKNOWN);
-    }
-  }
-  auto snapshot = _read_snapshot();
+auto QnxSysutilCollector::ReadCpuFrame() -> astl::compat::expected<QnxCpuSnapshots, astl_status_code> {
+  auto snapshot = _read_cpu();
   if (!snapshot) {
-    _previous.clear();
-    return snapshot.error();
+    return astl::compat::unexpected(snapshot.error());
   }
   if (snapshot->size() != _processors.size() ||
       !std::equal(snapshot->begin(), snapshot->end(), _processors.begin(),
                   [](const QnxCpuSnapshot& cpu, size_t expected) { return cpu.cpu == expected; })) {
-    _previous.clear();
     ASTL_LOG_ERROR("QnxSysutilCollector: online CPU identities changed; rediscover and configure the target");
-    return ASTL_STATUS_BAD_CONFIGURATION;
+    return astl::compat::unexpected(ASTL_STATUS_BAD_CONFIGURATION);
+  }
+  return snapshot;
+}
+
+auto QnxSysutilCollector::ExecuteCollectionOperations(const OperationSequence& operations) -> astl_status_code {
+  if (operations.empty()) {
+    return ASTL_STATUS_SUCCESS;
+  }
+  bool need_cpu    = false;
+  bool need_memory = false;
+  for (const auto& operation : operations) {
+    const bool cpu = IsCpuRead(operation);
+    need_cpu |= cpu;
+    need_memory |= !cpu;
+    if (_sample_sink) {
+      _sample_sink->SinkRawSampleOutcome(_configuration->Target(), operation->GetId(), EmptyResultReason::UNKNOWN);
+    }
+  }
+
+  // Acquire each requested source once, before sending any part of the batch to the sink.
+  QnxMemorySnapshot memory{};
+  if (need_memory) {
+    const auto reading = _read_memory();
+    if (!reading) {
+      _previous.clear();
+      return reading.error();
+    }
+    if (!reading->IsValid()) {
+      _previous.clear();
+      ASTL_LOG_ERROR("QnxSysutilCollector: invalid memory counts ({} available, {} total)", reading->available,
+                     reading->total);
+      return ASTL_STATUS_BAD_CONFIGURATION;
+    }
+    memory = *reading;
+  }
+  QnxCpuSnapshots snapshot;
+  if (need_cpu) {
+    auto frame = ReadCpuFrame();
+    if (!frame) {
+      _previous.clear();
+      return frame.error();
+    }
+    snapshot = std::move(*frame);
   }
 
   std::vector<RawSampledData> samples;
@@ -192,26 +279,22 @@ auto QnxSysutilCollector::ExecuteCollectionOperations(const OperationSequence& o
   const auto native_tick = QnxNativeNow();
   const bool warmup      = _previous.empty();
   for (const auto& operation : operations) {
-    const auto& read = dynamic_cast<const QnxCpuReadOperation&>(*operation);  // Validated during configuration.
-    astl::compat::optional<double> value;
-    if (!warmup) {
-      if (read.cpu) {
-        const auto position = static_cast<size_t>(std::lower_bound(_processors.begin(), _processors.end(), *read.cpu) -
-                                                  _processors.begin());
-        value               = CalculateQnxCpuUtilization(_previous[position], (*snapshot)[position]);
-      } else {
-        value = CalculateQnxTotalCpuUtilization(_previous, *snapshot);
-      }
+    const auto& read = dynamic_cast<const QnxSysutilReadOperation&>(*operation);
+    if (read.field != QnxSysutilField::CPU_UTILIZATION) {
+      samples.emplace_back(operation->GetId(), MemoryValue(read.field, memory), native_tick);
+      continue;
     }
-    if (value) {
+    if (const auto value = CpuValue(read, _previous, snapshot)) {
       samples.emplace_back(operation->GetId(), AstlValue{*value}, native_tick);
     } else if (_sample_sink) {
       _sample_sink->SinkRawSampleOutcome(_configuration->Target(), operation->GetId(),
                                          warmup ? EmptyResultReason::NO_NEW_SAMPLE : EmptyResultReason::SAMPLE_DROPPED);
     }
   }
-  // Rebaseline to the actual observation after an invalid interval; never shift idle time to another interval.
-  _previous = std::move(*snapshot);
+  // Rebaseline to the actual observation after an invalid interval.
+  if (need_cpu) {
+    _previous = std::move(snapshot);
+  }
   return !samples.empty() && _sample_sink != nullptr ? _sample_sink->SinkRawSamples(_configuration->Target(), samples)
                                                      : ASTL_STATUS_SUCCESS;
 }

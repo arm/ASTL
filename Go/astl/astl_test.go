@@ -174,7 +174,7 @@ func TestStoppedCollectionRequiresReconfiguration(t *testing.T) {
 }
 
 func TestSystemUtilizationMetrics(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "qnx" {
 		t.Skip("requires a system utilization collector")
 	}
 	if os.Getenv("ASTL_GO_SYSUTIL_TEST_CHILD") != "1" {
@@ -203,13 +203,34 @@ func TestSystemUtilizationMetrics(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		names := map[string]bool{}
+		byName := make(map[string]Metric, len(metrics))
 		for _, metric := range metrics {
-			names[metric.Name] = true
+			byName[metric.Name] = metric
 		}
-		for _, name := range []string{"memory.total", "memory.used", "memory.utilization", "cpu.total.utilization", "cpu.0.utilization"} {
-			if !names[name] {
-				t.Errorf("System utilization metric %s was not discovered", name)
+		for _, want := range []struct {
+			name      string
+			units     Units
+			valueType ValueType
+		}{
+			{"memory.total", UnitsBytes, ValueUInt64},
+			{"memory.used", UnitsBytes, ValueUInt64},
+			{"memory.utilization", UnitsPercent, ValueFloat64},
+		} {
+			metric, ok := byName[want.name]
+			if !ok {
+				t.Errorf("System utilization metric %s was not discovered", want.name)
+				continue
+			}
+			if metric.Units != want.units || metric.ValueType != want.valueType {
+				t.Errorf("%s units/type = %v/%v, want %v/%v", want.name, metric.Units, metric.ValueType, want.units, want.valueType)
+			}
+		}
+		// QNX can expose memory without permission to read idle-thread clocks.
+		if runtime.GOOS != "qnx" {
+			for _, name := range []string{"cpu.total.utilization", "cpu.0.utilization"} {
+				if _, ok := byName[name]; !ok {
+					t.Errorf("System utilization metric %s was not discovered", name)
+				}
 			}
 		}
 		return

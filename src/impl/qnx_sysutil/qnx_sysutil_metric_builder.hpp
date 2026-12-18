@@ -13,13 +13,16 @@
 namespace astl {
 class QnxSysutilTarget : public Target {
  public:
-  explicit QnxSysutilTarget(std::vector<size_t> processors)
-      : Target("sysutil", "QNX system utilization from native idle-thread clocks", CollectorType::QNX_SYSUTIL),
-        _processors(std::move(processors)) {}
+  QnxSysutilTarget(std::vector<size_t> processors, bool has_memory)
+      : Target("sysutil", "QNX native system utilization", CollectorType::QNX_SYSUTIL),
+        _processors(std::move(processors)),
+        _has_memory(has_memory) {}
+  auto HasMemory() const -> bool { return _has_memory; }
   auto Processors() const -> const std::vector<size_t>& { return _processors; }
 
  private:
   std::vector<size_t> _processors;
+  bool                _has_memory;
 };
 auto RegisterQnxSysutilMetrics(const AstlConfiguration& configuration, const BackendTargetMap& targets,
                                IMetricManager* manager) -> astl_status_code;
