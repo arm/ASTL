@@ -19,11 +19,13 @@
 #include "astl_internal_status.hpp"
 #include "astl_logger.hpp"
 #include "astl_magic_enum.hpp"
+#include "astl_scope_exit.hpp"
 #include "common/lifecycle_event.hpp"
 #include "common/string_pool.hpp"
 #include "common/system_info.hpp"
 #include "common/text_parse_utils.hpp"
 #include "config/configuration_manager.hpp"  // for ConfigurationManager::GetConfiguration
+#include "metric/metric_manager.hpp"
 #include "orchestrator/orchestrator_builder.hpp"
 #include "serdes/archive_utils.hpp"
 #include "serdes/protobuf_serdes.hpp"
@@ -1719,75 +1721,17 @@ auto Orchestrator::TargetCollectionStateToString(TargetCollectionState state) ->
 }
 
 auto Orchestrator::SaveToFile(std::filesystem::path file_path) -> astl_status_code {
-  auto status = SaveStateToCacheDir();
-  if (status != ASTL_STATUS_SUCCESS) {
-    return status;
+  const auto instance = GetInstance();
+  if (!instance) {
+    return instance.error();
   }
-
-  const auto &orchestrator_or_error = astl::Orchestrator::GetInstance();
-  if (!orchestrator_or_error) {
-    return orchestrator_or_error.error();
-  }
-  const auto &orchestrator   = orchestrator_or_error->get();
-  const auto  cache_dir_path = orchestrator->_cache_dir;
-
-  status = mz::ZipDirectory(cache_dir_path, file_path);
-  return status;
+  const auto      &orchestrator = instance->get();
+  std::scoped_lock lock{orchestrator->_cache_file_mtx};
+  return ProtobufSerDes::SaveSession(*orchestrator->_topology_manager, *orchestrator->_metric_manager,
+                                     orchestrator->_cache_dir, file_path);
 }
 
-auto Orchestrator::SaveStateToCacheDir() -> astl_status_code {
-  const auto &orchestrator_or_error = astl::Orchestrator::GetInstance();
-  if (!orchestrator_or_error) {
-    return orchestrator_or_error.error();
-  }
-  const auto &orchestrator   = orchestrator_or_error->get();
-  const auto  cache_dir_path = orchestrator->_cache_dir;
-
-  // create directory if it does not exist
-  if (!fs::exists(cache_dir_path)) {
-    std::error_code err_code;
-    fs::create_directories(cache_dir_path, err_code);
-    if (err_code) {
-      ASTL_LOG_ERROR("Failed to create directory {}: {}", cache_dir_path.string(), err_code.message());
-      return ASTL_STATUS_INTERNAL_ERROR;
-    }
-  }
-
-  {
-    fs::path      topology_manager_file_path = cache_dir_path / kTopologyManagerFileName;
-    std::ofstream topology_file{topology_manager_file_path, std::ios::binary | std::ios::out};
-    auto          status = ProtobufSerDes::Serialize(*orchestrator->_topology_manager, topology_file);
-    if (status != ASTL_STATUS_SUCCESS) {
-      ASTL_LOG_ERROR("Failed to serialize topology to {}: {}", topology_manager_file_path.string(),
-                     astlStatusString(status));
-      return status;
-    }
-
-    fs::path      metric_manager_file_path = cache_dir_path / kMetricManagerFileName;
-    std::ofstream metric_manager_file{metric_manager_file_path, std::ios::binary | std::ios::out};
-    status = ProtobufSerDes::Serialize(*orchestrator->_metric_manager, metric_manager_file);
-    if (status != ASTL_STATUS_SUCCESS) {
-      ASTL_LOG_ERROR("Failed to serialize metric manager to {}: {}", metric_manager_file_path.string(),
-                     astlStatusString(status));
-      return status;
-    }
-  }
-
-  auto pool_status = SaveStringPoolToCacheDir(cache_dir_path);
-  if (pool_status != ASTL_STATUS_SUCCESS) {
-    ASTL_LOG_ERROR("Failed to serialize string pool to {}: {}", cache_dir_path.string(), astlStatusString(pool_status));
-    return pool_status;
-  }
-
-  auto system_info_status = SavePlatformInfoToCacheDir(cache_dir_path);
-  if (system_info_status != ASTL_STATUS_SUCCESS) {
-    ASTL_LOG_ERROR("Failed to serialize platform info to cache dir {}: {}", cache_dir_path.string(),
-                   astlStatusString(system_info_status));
-    return system_info_status;
-  }
-
-  return ASTL_STATUS_SUCCESS;
-}
+auto Orchestrator::SaveStateToCacheDir() -> astl_status_code { return SaveToFile({}); }
 
 auto Orchestrator::LoadFromFile(fs::path file_path, fs::path cache_dir_path) -> astl_status_code {
   auto status = mz::UnzipDirectory(file_path.string(), cache_dir_path.string());
@@ -1936,8 +1880,7 @@ auto WriteFilteredRawSampleBatch(std::ofstream &out_stream, const fs::path &temp
   return write_status;
 }
 
-auto WriteFilteredRawSampleBatches(std::istream &in_stream, const fs::path &temp_cache_file_path,
-                                   const ClockCorrelationMap &correlations, std::span<const astl_crop_window_t> windows)
+auto WriteFilteredRawSampleBatches(std::istream &in_stream, const fs::path &temp_cache_file_path, const auto &filter)
     -> astl::compat::expected<bool, astl_status_code> {
   std::ofstream                        out_stream;
   bool                                 wrote_filtered_samples = false;
@@ -1949,11 +1892,20 @@ auto WriteFilteredRawSampleBatches(std::istream &in_stream, const fs::path &temp
       return astl::compat::unexpected(raw_samples_or_error.error());
     }
     if (raw_samples_or_error->empty()) {
+      if (in_stream.bad()) {
+        return astl::compat::unexpected(ASTL_STATUS_FILE_ERROR);
+      }
+      if (wrote_filtered_samples) {
+        out_stream.close();
+        if (out_stream.fail()) {
+          return astl::compat::unexpected(ASTL_STATUS_FILE_ERROR);
+        }
+      }
       return wrote_filtered_samples;
     }
 
     auto raw_samples = std::move(*raw_samples_or_error);
-    FilterRawSamples(raw_samples, correlations, windows);
+    filter(raw_samples);
     if (raw_samples.empty()) {
       continue;
     }
@@ -1988,6 +1940,172 @@ auto ReplaceRawSampleCacheFile(const fs::path &cache_file_path, const fs::path &
 }
 
 }  // namespace
+
+namespace ProtobufSerDes {
+namespace {
+// Track actual output. For example, the first input to a delta metric produces no sample.
+struct SampledInstances final : IProcessedSampleSink {
+  SessionSelection selection;
+
+  auto SinkProcessedSamples(const ITarget *target, const IMetric *metric, std::span<const ProcessedSampledData> samples)
+      -> astl_status_code override {
+    if (!samples.empty()) {
+      selection.targets.insert(target);
+      selection.metrics.insert(metric);
+    }
+    return ASTL_STATUS_SUCCESS;
+  }
+};
+
+auto WriteMetadata(const fs::path &path, const auto &manager, const SessionSelection &selection) -> astl_status_code {
+  std::ofstream stream(path, std::ios::binary);
+  if (!stream) {
+    return ASTL_STATUS_FILE_OPEN_FAILED;
+  }
+  const auto status = Serialize(manager, stream, &selection);
+  stream.close();
+  return stream.fail() ? ASTL_STATUS_FILE_ERROR : status;
+}
+
+// Reuse cached bytes on filesystems with hard links. Fall back to a copy elsewhere.
+auto StageSessionFile(const fs::path &source, const fs::path &destination) -> bool {
+  std::error_code error;
+  fs::create_hard_link(source, destination, error);
+  return !error || fs::copy_file(source, destination, error);
+}
+
+auto SaveTargetSamples(const ITarget *target, IMetricManager &replay,
+                       const MetricManager::TargetOperationToMetricMap &routes_by_target,
+                       const SessionSelection &selection, const fs::path &cache_dir, const fs::path &staging_dir)
+    -> astl_status_code {
+  if (target == nullptr) {
+    return ASTL_STATUS_SUCCESS;
+  }
+  const auto      name = GetStableTargetKey(*target) + kAstlFileExtension;
+  const auto      path = cache_dir / name;
+  std::error_code error;
+  const auto      file_status = fs::status(path, error);
+  if (file_status.type() == fs::file_type::not_found) {
+    return ASTL_STATUS_SUCCESS;
+  }
+  if (error || !fs::is_regular_file(file_status)) {
+    ASTL_LOG_ERROR("SaveSession: invalid raw sample cache file {}", path.string());
+    return ASTL_STATUS_FILE_ERROR;
+  }
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) {
+    return ASTL_STATUS_FILE_OPEN_FAILED;
+  }
+  if (const auto status = ReplaySerializedRawBatches(replay, target, stream); status != ASTL_STATUS_SUCCESS) {
+    return status;
+  }
+  if (stream.bad()) {
+    return ASTL_STATUS_FILE_ERROR;
+  }
+  if (staging_dir.empty() || !selection.targets.contains(target)) {
+    return ASTL_STATUS_SUCCESS;
+  }
+  const auto &routes = routes_by_target.at(target);
+  if (std::ranges::all_of(routes, [&](const auto &entry) { return selection.metrics.contains(entry.second); })) {
+    return StageSessionFile(path, staging_dir / name) ? ASTL_STATUS_SUCCESS : ASTL_STATUS_FILE_ERROR;
+  }
+
+  // Keep all inputs of sampled metrics, including warm-up values and pause boundaries.
+  stream.clear();
+  stream.seekg(0);
+  auto written = WriteFilteredRawSampleBatches(stream, staging_dir / name, [&](auto &batch) {
+    std::erase_if(batch, [&](const auto &sample) {
+      return !sample.IsPauseResumeMarker() && !selection.metrics.contains(routes.at(sample.operation_id));
+    });
+  });
+  if (!written) {
+    return written.error();
+  }
+  return *written ? ASTL_STATUS_SUCCESS : ASTL_STATUS_FILE_ERROR;
+}
+
+}  // namespace
+
+auto SaveSession(const ITopologyManager &topology, const IMetricManager &metrics, const fs::path &cache_dir,
+                 const fs::path &archive) -> astl_status_code {
+  const auto *manager = dynamic_cast<const MetricManager *>(&metrics);
+  if (!manager) {
+    return ASTL_STATUS_BAD_ARGUMENT;
+  }
+
+  std::error_code error;
+  fs::create_directories(cache_dir, error);
+  if (error) {
+    return ASTL_STATUS_FILE_ERROR;
+  }
+
+  // Build a private replay manager from just the configured instances. Processing the live
+  // manager here would reset stateful metrics and deliver duplicate samples to its registered sinks.
+  std::stringstream definitions;
+  {
+    std::lock_guard  lock(manager->_mutex);
+    SessionSelection configured;
+    for (const auto &[target, routes] : manager->_replay_operation_to_metric_map) {
+      for (const auto &[id, metric] : routes) {
+        configured.metrics.insert(metric);
+      }
+    }
+    for (const auto &[target, metric] : manager->_target_to_lifecycle_event_metric) {
+      configured.metrics.insert(metric);
+    }
+    if (const auto status = Serialize(*manager, definitions, &configured); status != ASTL_STATUS_SUCCESS) {
+      return status;
+    }
+  }
+  Logger::ScopedOutputSuppression suppress_output;
+  SampledInstances                sampled;
+  auto replay = Deserialize<std::unique_ptr<MetricManager>>(definitions, topology.GetTargets());
+  if (!replay) {
+    return replay.error();
+  }
+  if (const auto status = (*replay)->RegisterProcessedSampleSink(&sampled); status != ASTL_STATUS_SUCCESS) {
+    return status;
+  }
+
+  // Stage only session files. The live cache can also contain uncollected samples or
+  // unrelated metadata (including the global string pool) from a previous load.
+  const auto staging_dir = archive.empty() ? fs::path{} : cache_dir / "session";
+  if (!staging_dir.empty() && !fs::create_directory(staging_dir, error)) {
+    return ASTL_STATUS_FILE_ERROR;
+  }
+  astl::compat::scope_exit cleanup([&] {
+    if (!staging_dir.empty()) {
+      fs::remove_all(staging_dir, error);
+    }
+  });
+
+  for (const auto &target : topology.GetTargets()) {
+    const auto status = SaveTargetSamples(target.get(), **replay, (*replay)->_target_to_operation_to_metric_map,
+                                          sampled.selection, cache_dir, staging_dir);
+    if (status != ASTL_STATUS_SUCCESS) {
+      return status;
+    }
+  }
+
+  if (const auto status = WriteMetadata(cache_dir / kTopologyManagerFileName, topology, sampled.selection);
+      status != ASTL_STATUS_SUCCESS) {
+    return status;
+  }
+  if (const auto status = WriteMetadata(cache_dir / kMetricManagerFileName, **replay, sampled.selection);
+      status != ASTL_STATUS_SUCCESS) {
+    return status;
+  }
+  if (const auto status = SavePlatformInfoToCacheDir(cache_dir); status != ASTL_STATUS_SUCCESS || archive.empty()) {
+    return status;
+  }
+  for (const auto *name : {kTopologyManagerFileName, kMetricManagerFileName, kPlatformInfoFileName}) {
+    if (!StageSessionFile(cache_dir / name, staging_dir / name)) {
+      return ASTL_STATUS_FILE_ERROR;
+    }
+  }
+  return mz::ZipDirectory(staging_dir, archive);
+}
+}  // namespace ProtobufSerDes
 
 auto Orchestrator::EnsureProcessedSamplesLoadedForTarget(const ITarget *target) -> void {
   auto metric_handles_result = _metric_manager->GetAvailableMetrics(target);
@@ -2054,7 +2172,8 @@ auto Orchestrator::FilterRawSampleCacheFile(const ITarget *target, const ClockCo
     return remove_status;
   }
 
-  auto wrote_filtered_samples = WriteFilteredRawSampleBatches(in_stream, temp_cache_file_path, correlations, windows);
+  auto wrote_filtered_samples = WriteFilteredRawSampleBatches(
+      in_stream, temp_cache_file_path, [&](auto &samples) { FilterRawSamples(samples, correlations, windows); });
   in_stream.close();
   if (!wrote_filtered_samples) {
     ASTL_LOG_ERROR("FilterRawSampleCacheFile: failed to filter raw sample cache file {}: {}", cache_file_path.string(),

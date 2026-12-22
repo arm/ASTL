@@ -27,6 +27,7 @@
 #include <iosfwd>
 #include <memory>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 #include "astl_cxx_compat.hpp"
@@ -39,11 +40,21 @@ constexpr const char* kAstlFileExtension       = ".astl";
 constexpr const char* kTopologyManagerFileName = "topology_manager.astl";
 constexpr const char* kMetricManagerFileName   = "metric_manager.astl";
 
+struct IMetric;
 struct MetricHandle;
 struct IMetricManager;
 class MetricManager;
 
 namespace ProtobufSerDes {
+
+// Each metric or counter instance belongs to exactly one target, even for shared handles.
+struct SessionSelection {
+  std::unordered_set<const ITarget*> targets;
+  std::unordered_set<const IMetric*> metrics;
+};
+
+auto SaveSession(const ITopologyManager& topology, const IMetricManager& metrics,
+                 const std::filesystem::path& cache_dir, const std::filesystem::path& archive) -> astl_status_code;
 
 /**
  * @brief Serializes a collection of RawSampledData objects into a binary stream.
@@ -161,7 +172,8 @@ auto SerializeCurrentBatch(const std::string& target_name, const std::vector<Raw
  *
  * @see Serialize(const ITarget&, astl::protobuf::Target*)
  */
-auto Serialize(const ITopologyManager& topology_manager, std::ostream& output_stream) -> astl_status_code;
+auto Serialize(const ITopologyManager& topology_manager, std::ostream& output_stream,
+               const SessionSelection* selection = nullptr) -> astl_status_code;
 
 /**
  * @brief Serializes a metric handle the given output stream.
@@ -190,7 +202,8 @@ auto Serialize(const IMetricManager& i_metric_manager, std::ostream& output_stre
 /**
  * @brief Wrapper to serialize the MetricManager object
  */
-auto Serialize(const MetricManager& metric_manager, std::ostream& output_stream) -> astl_status_code;
+auto Serialize(const MetricManager& metric_manager, std::ostream& output_stream,
+               const SessionSelection* selection = nullptr) -> astl_status_code;
 }  // namespace ProtobufSerDes
 
 }  // namespace astl

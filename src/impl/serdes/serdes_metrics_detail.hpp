@@ -22,7 +22,9 @@ struct Capabilities;
 struct CounterHandle;
 struct ITarget;
 
-namespace ProtobufSerDes::detail {
+namespace ProtobufSerDes {
+struct SessionSelection;
+namespace detail {
 
 struct RebuiltCounterHandles {
   RebuiltCounterHandles(
@@ -46,14 +48,15 @@ auto DeserializeBasicMetricConfig(const astl::protobuf::MetricConfig& proto_cfg,
     -> astl::compat::expected<std::unique_ptr<MetricConfig>, astl_status_code>;
 
 auto SerializeCounterHandles(const std::vector<std::unique_ptr<CounterHandle>>& counter_handles,
-                             astl::protobuf::MetricManager&                     proto_mgr)
+                             astl::protobuf::MetricManager& proto_mgr, const SessionSelection* selection)
     -> astl::compat::expected<void, astl_status_code>;
 
 auto RebuildCounterHandles(const astl::protobuf::MetricManager&         proto_manager,
                            const std::vector<std::unique_ptr<ITarget>>& targets, const Capabilities& capabilities)
     -> astl::compat::expected<RebuiltCounterHandles, astl_status_code>;
 
-}  // namespace ProtobufSerDes::detail
+}  // namespace detail
+}  // namespace ProtobufSerDes
 
 }  // namespace astl
 

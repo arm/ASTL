@@ -41,7 +41,8 @@ static auto SerializeTarget(const ITarget& target, astl::protobuf::Target* proto
   return ASTL_STATUS_SUCCESS;
 }
 
-auto Serialize(const ITopologyManager& topology_manager, std::ostream& output_stream) -> astl_status_code {
+auto Serialize(const ITopologyManager& topology_manager, std::ostream& output_stream, const SessionSelection* selection)
+    -> astl_status_code {
   const auto& targets = topology_manager.GetTargets();
   if (targets.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
     ASTL_LOG_ERROR("Too many targets to serialize: {}", targets.size());
@@ -52,7 +53,7 @@ auto Serialize(const ITopologyManager& topology_manager, std::ostream& output_st
   proto_list.mutable_targets()->Reserve(static_cast<int>(targets.size()));
 
   for (const auto& target_uptr : targets) {
-    if (!target_uptr) {
+    if (!target_uptr || (selection != nullptr && !selection->targets.contains(target_uptr.get()))) {
       continue;
     }
     auto* proto_target = proto_list.add_targets();

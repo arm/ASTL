@@ -14,6 +14,7 @@
 #include "metric/counter.hpp"
 #include "metric/i_counter.hpp"
 #include "metric/metric_manager.hpp"
+#include "serdes/protobuf_serdes.hpp"
 #include "serdes/serdes_metrics_detail.hpp"
 #include "target.hpp"
 
@@ -51,7 +52,7 @@ static auto ValidateCounterHandleForSerialization(const CounterHandle& handle, c
   return {};
 }
 
-static auto SerializeCounterHandleToRawMetric(const CounterHandle& handle)
+static auto SerializeCounterHandleToRawMetric(const CounterHandle& handle, const SessionSelection* selection)
     -> astl::compat::expected<astl::protobuf::RawMetric, astl_status_code> {
   if (!handle.config) {
     ASTL_LOG_ERROR("SerializeCounterHandleToRawMetric: CounterHandle has null MetricConfig");
@@ -75,14 +76,16 @@ static auto SerializeCounterHandleToRawMetric(const CounterHandle& handle)
   *raw.mutable_config() = std::move(cfg_or_err.value());
 
   for (const auto& [target, counter] : handle.target_to_counter_map) {
-    raw.add_target_ids(target->Name());
+    if (selection == nullptr || selection->metrics.contains(counter.get())) {
+      raw.add_target_ids(target->Name());
+    }
   }
 
   return raw;
 }
 
 auto SerializeCounterHandles(const std::vector<std::unique_ptr<CounterHandle>>& counter_handles,
-                             astl::protobuf::MetricManager&                     proto_mgr)
+                             astl::protobuf::MetricManager& proto_mgr, const SessionSelection* selection)
     -> astl::compat::expected<void, astl_status_code> {
   auto* counters = proto_mgr.mutable_counters();
 
@@ -92,7 +95,12 @@ auto SerializeCounterHandles(const std::vector<std::unique_ptr<CounterHandle>>& 
       return astl::compat::unexpected(ASTL_STATUS_INTERNAL_ERROR);
     }
 
-    auto raw_or_err = SerializeCounterHandleToRawMetric(*handle_ptr);
+    if (selection != nullptr && std::ranges::none_of(handle_ptr->target_to_counter_map, [&](const auto& entry) {
+          return selection->metrics.contains(entry.second.get());
+        })) {
+      continue;
+    }
+    auto raw_or_err = SerializeCounterHandleToRawMetric(*handle_ptr, selection);
     if (!raw_or_err) {
       return astl::compat::unexpected(raw_or_err.error());
     }

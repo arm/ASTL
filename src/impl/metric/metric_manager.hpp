@@ -328,8 +328,11 @@ class MetricManager : public IMetricManager, public IProcessedSampleSink {
    */
   friend class MetricManagerTestAccessor;
 
-  friend auto ProtobufSerDes::Serialize(const MetricManager& metric_manager, std::ostream& output_stream)
-      -> astl_status_code;
+  friend auto ProtobufSerDes::SaveSession(const ITopologyManager&, const IMetricManager&, const std::filesystem::path&,
+                                          const std::filesystem::path&) -> astl_status_code;
+
+  friend auto ProtobufSerDes::Serialize(const MetricManager& metric_manager, std::ostream& output_stream,
+                                        const ProtobufSerDes::SessionSelection* selection) -> astl_status_code;
 
   friend auto ProtobufSerDes::Deserialize<std::unique_ptr<MetricManager>>(std::istream&,
                                                                           const std::vector<std::unique_ptr<ITarget>>&)

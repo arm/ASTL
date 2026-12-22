@@ -154,6 +154,8 @@ static constexpr spdlog::level::level_enum kDefaultSpdlogLevel = spdlog::level::
  */
 class Logger {
  private:
+  inline static thread_local bool suppress_output_files_ = false;
+
   /* @brief Map of ASTL astl_log_level_t enum values to spdlog log level equivalents */
   static inline const std::map<astl_log_level_t, spdlog::level::level_enum> kSpdlogLevelMap = {
       {ASTL_LOG_LEVEL_TRACE,    spdlog::level::trace   },
@@ -167,6 +169,21 @@ class Logger {
   };
 
  public:
+  // Private replay must not append to or truncate the caller's sample and summary files.
+  // Keep diagnostics enabled and leave collection threads unaffected.
+  class ScopedOutputSuppression {
+   public:
+    ScopedOutputSuppression() { suppress_output_files_ = true; }
+    ~ScopedOutputSuppression() { suppress_output_files_ = previous_; }
+    ScopedOutputSuppression(const ScopedOutputSuppression&)                    = delete;
+    auto operator=(const ScopedOutputSuppression&) -> ScopedOutputSuppression& = delete;
+    ScopedOutputSuppression(ScopedOutputSuppression&&)                         = delete;
+    auto operator=(ScopedOutputSuppression&&) -> ScopedOutputSuppression&      = delete;
+
+   private:
+    bool previous_ = suppress_output_files_;
+  };
+
   /* @brief The spdlog level for a given astl_log_level_t
    *
    * @param level the astl_log_level_t level
@@ -506,6 +523,9 @@ class Logger {
   }
 
   auto ShouldLog(astl_log_level_t log_level) const -> bool {
+    if (!_default_formatting_enabled && suppress_output_files_) {
+      return false;
+    }
     const auto configured_level = GetSpdLogLevel(_configured_level);
     return configured_level != spdlog::level::off && GetSpdLogLevel(log_level) >= configured_level;
   }

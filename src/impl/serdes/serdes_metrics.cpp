@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <format>
 #include <string_view>
 #include <type_traits>
@@ -655,7 +656,7 @@ static auto DeserializeMetricForType(astl_metric_type_t metric_type, const astl:
   return deserialize(raw, targets);
 }
 
-static auto SerializeHandleToRawMetric(const MetricHandle& handle)
+static auto SerializeHandleToRawMetric(const MetricHandle& handle, const SessionSelection* selection = nullptr)
     -> astl::compat::expected<astl::protobuf::RawMetric, astl_status_code> {
   if (!handle.config) {
     ASTL_LOG_ERROR("SerializeHandleToRawMetric: MetricHandle has null MetricConfig");
@@ -693,13 +694,15 @@ static auto SerializeHandleToRawMetric(const MetricHandle& handle)
       ASTL_LOG_ERROR("SerializeHandleToRawMetric: null target in target_to_metric_map for metric {}", cfg.Name());
       return astl::compat::unexpected(ASTL_STATUS_INTERNAL_ERROR);
     }
-    raw.add_target_ids(target->Name());
+    if (selection == nullptr || selection->metrics.contains(metric.get())) {
+      raw.add_target_ids(target->Name());
+    }
   }
 
   return raw;
 }
 
-static auto SerializeHandleToRawMetricVec(const MetricHandle& handle)
+static auto SerializeHandleToRawMetricVec(const MetricHandle& handle, const SessionSelection* selection)
     -> astl::compat::expected<astl::protobuf::RawMetricVec, astl_status_code> {
   if (!handle.config) {
     ASTL_LOG_ERROR("SerializeHandleToRawMetricVec: MetricHandle has null MetricConfig");
@@ -708,11 +711,14 @@ static auto SerializeHandleToRawMetricVec(const MetricHandle& handle)
 
   astl::protobuf::RawMetricVec vec;
 
-  if (handle.target_to_metric_map.empty()) {
+  if (handle.target_to_metric_map.empty() ||
+      (selection != nullptr && std::ranges::none_of(handle.target_to_metric_map, [&](const auto& entry) {
+         return selection->metrics.contains(entry.second.get());
+       }))) {
     return vec;
   }
 
-  auto raw_or_err = SerializeHandleToRawMetric(handle);
+  auto raw_or_err = SerializeHandleToRawMetric(handle, selection);
   if (!raw_or_err) {
     return astl::compat::unexpected(raw_or_err.error());
   }
@@ -732,7 +738,7 @@ auto SerializeCollectorCapabilities(const astl::Capabilities& caps, astl::protob
 }
 
 auto SerializeMetricHandles(const std::vector<std::unique_ptr<MetricHandle>>& metric_handles,
-                            astl::protobuf::MetricManager&                    proto_mgr)
+                            astl::protobuf::MetricManager& proto_mgr, const SessionSelection* selection)
     -> astl::compat::expected<void, astl_status_code> {
   auto* metrics = proto_mgr.mutable_metrics();
 
@@ -742,7 +748,7 @@ auto SerializeMetricHandles(const std::vector<std::unique_ptr<MetricHandle>>& me
       return astl::compat::unexpected(ASTL_STATUS_INTERNAL_ERROR);
     }
 
-    auto vec_or_err = detail::SerializeHandleToRawMetricVec(*handle_ptr);
+    auto vec_or_err = detail::SerializeHandleToRawMetricVec(*handle_ptr, selection);
     if (!vec_or_err) {
       return astl::compat::unexpected(vec_or_err.error());
     }
@@ -756,13 +762,25 @@ auto SerializeMetricHandles(const std::vector<std::unique_ptr<MetricHandle>>& me
 }
 
 auto SerializeMetricGroups(const std::vector<std::unique_ptr<MetricGroup>>& metric_groups,
-                           astl::protobuf::MetricManager&                   proto_mgr) -> astl_status_code {
+                           astl::protobuf::MetricManager& proto_mgr, const SessionSelection* selection)
+    -> astl_status_code {
+  std::unordered_set<std::string_view> used_groups;
+  if (selection) {
+    for (const auto& metric : proto_mgr.metrics().metrics()) {
+      for (const auto& name : metric.config().metric_groups()) {
+        used_groups.insert(name);
+      }
+    }
+  }
   for (const auto& group : metric_groups) {
     if (!group) {
       ASTL_LOG_ERROR("Serialize(MetricManager): null MetricGroup in _metric_groups");
       return ASTL_STATUS_INTERNAL_ERROR;
     }
 
+    if (selection != nullptr && !used_groups.contains(group->name)) {
+      continue;
+    }
     auto* proto_group = proto_mgr.add_metric_groups();
     proto_group->set_group_name(group->name);
     proto_group->set_group_description(group->description);
@@ -772,7 +790,8 @@ auto SerializeMetricGroups(const std::vector<std::unique_ptr<MetricGroup>>& metr
 }
 
 auto SerializeOperationToMetricMap(const MetricManager::TargetOperationToMetricMap& target_to_op_map,
-                                   astl::protobuf::MetricManager&                   proto_mgr) -> astl_status_code {
+                                   astl::protobuf::MetricManager& proto_mgr, const SessionSelection* selection)
+    -> astl_status_code {
   auto* proto_op_map = proto_mgr.mutable_operation_to_metric_map();
   proto_op_map->Clear();
 
@@ -788,6 +807,9 @@ auto SerializeOperationToMetricMap(const MetricManager::TargetOperationToMetricM
         return ASTL_STATUS_INTERNAL_ERROR;
       }
 
+      if (selection != nullptr && !selection->metrics.contains(metric_ptr)) {
+        continue;
+      }
       ASTL_LOG_DEBUG("Serialize: adding op {} -> metric '{}' on target '{}'", op_id, metric_ptr->Id(), target->Name());
 
       auto* entry = proto_op_map->Add();
@@ -800,12 +822,21 @@ auto SerializeOperationToMetricMap(const MetricManager::TargetOperationToMetricM
   return ASTL_STATUS_SUCCESS;
 }
 
-auto SerializeClockCorrelations(const ClockCorrelationMap& correlations, astl::protobuf::MetricManager& proto_mgr)
-    -> void {
+auto SerializeClockCorrelations(const ClockCorrelationMap& correlations, astl::protobuf::MetricManager& proto_mgr,
+                                const SessionSelection* selection) -> void {
   auto* proto_list = proto_mgr.mutable_clock_correlations();
   proto_list->Clear();
 
+  std::unordered_set<uint32_t> used_operations;
+  if (selection) {
+    for (const auto& entry : proto_mgr.operation_to_metric_map()) {
+      used_operations.insert(entry.operation_id());
+    }
+  }
   for (const auto& [op_id, corr] : correlations) {
+    if (selection != nullptr && !used_operations.contains(op_id)) {
+      continue;
+    }
     auto* entry = proto_list->Add();
     entry->set_operation_id(op_id);
 
@@ -1156,35 +1187,37 @@ auto Deserialize<std::vector<std::unique_ptr<MetricHandle>>>(std::istream&      
   return handles;
 }
 
-auto Serialize(const MetricManager& metric_manager, std::ostream& output_stream) -> astl_status_code {
+auto Serialize(const MetricManager& metric_manager, std::ostream& output_stream, const SessionSelection* selection)
+    -> astl_status_code {
   astl::protobuf::MetricManager proto_mgr;
 
   detail::SerializeCollectorCapabilities(metric_manager._capabilities, proto_mgr);
 
-  auto metrics_status = detail::SerializeMetricHandles(metric_manager._metric_handles, proto_mgr);
+  auto metrics_status = detail::SerializeMetricHandles(metric_manager._metric_handles, proto_mgr, selection);
   if (!metrics_status) {
     return metrics_status.error();
   }
 
-  auto counters_status = detail::SerializeCounterHandles(metric_manager._counter_handles, proto_mgr);
+  auto counters_status = detail::SerializeCounterHandles(metric_manager._counter_handles, proto_mgr, selection);
   if (!counters_status) {
     return counters_status.error();
   }
 
-  auto group_status = detail::SerializeMetricGroups(metric_manager._metric_groups, proto_mgr);
+  auto group_status = detail::SerializeMetricGroups(metric_manager._metric_groups, proto_mgr, selection);
   if (group_status != ASTL_STATUS_SUCCESS) {
     return group_status;
   }
 
   ASTL_LOG_DEBUG("serialize: serializing operation to metric map");
-  auto op_status = detail::SerializeOperationToMetricMap(metric_manager._replay_operation_to_metric_map, proto_mgr);
+  auto op_status =
+      detail::SerializeOperationToMetricMap(metric_manager._replay_operation_to_metric_map, proto_mgr, selection);
 
   if (op_status != ASTL_STATUS_SUCCESS) {
     return op_status;
   }
 
   ASTL_LOG_DEBUG("serialize: serializing clock correlations ({} entries)", metric_manager._clock_correlations.size());
-  detail::SerializeClockCorrelations(metric_manager._clock_correlations, proto_mgr);
+  detail::SerializeClockCorrelations(metric_manager._clock_correlations, proto_mgr, selection);
 
   if (!proto_mgr.SerializeToOstream(&output_stream)) {
     ASTL_LOG_ERROR("Serialize(MetricManager): Failed to serialize MetricManager to output stream");
@@ -1276,6 +1309,10 @@ auto Deserialize<std::unique_ptr<MetricManager>>(std::istream&                  
     return astl::compat::unexpected(op_map_or_err.error());
   }
   metric_manager->_target_to_operation_to_metric_map.swap(*op_map_or_err);
+  // A session containing only lifecycle markers has no ordinary operation IDs.
+  for (const auto& [target, metric] : metric_manager->_target_to_lifecycle_event_metric) {
+    metric_manager->_target_to_operation_to_metric_map.try_emplace(target);
+  }
   metric_manager->_replay_operation_to_metric_map = metric_manager->_target_to_operation_to_metric_map;
 
   metric_manager->_clock_correlations = detail::DeserializeClockCorrelations(proto_manager);

@@ -33,6 +33,7 @@
 #include "scmi/scmi_clock_correlation.hpp"
 #include "scmi/scmi_operation_builder.hpp"
 #include "scmi/scmi_target.hpp"
+#include "serdes/archive_utils.hpp"
 #include "serdes/metrics.pb.h"
 #include "serdes/protobuf_serdes.hpp"
 #include "serdes/raw_samples.pb.h"  // AUTO-GENERATED RawSampleBatch
@@ -889,6 +890,140 @@ TEST_CASE("Serialize(IMetricManager) round-trips procfs composite metrics", "[Me
   REQUIRE(rebuilt_manager->ProcessRawSamples(samples) == ASTL_STATUS_SUCCESS);
 }
 
+// NOLINTBEGIN(readability-magic-numbers,readability-function-cognitive-complexity)
+TEST_CASE("Saving a session retains only target-specific outputs and their inputs", "[protobuf][save-session]") {
+  const auto    dir = fs::temp_directory_path() / ("astl-session-" + std::to_string(std::random_device{}()));
+  TempFileGuard cleanup{dir};
+  const auto    cache   = dir / "cache";
+  const auto    output  = dir / "output";
+  const auto    archive = dir / "session.astl";
+
+  std::vector<std::unique_ptr<astl::ITarget>> targets;
+  for (const auto* name : {"tlm-0", "tlm-1", "tlm-2"}) {
+    targets.push_back(std::make_unique<astl::ScmiTarget>(name, "", name));
+  }
+  astl::TopologyManager topology{std::move(targets)};
+  auto                  proto  = BuildValidMetricManagerProto();
+  auto*                 shared = proto.mutable_metrics()->mutable_metrics(0);
+  shared->add_target_ids("tlm-1");
+  shared->add_target_ids("tlm-2");
+  shared->mutable_config()->add_metric_groups("sampled");
+  proto.add_metric_groups()->set_group_name("sampled");
+  auto* delta = proto.mutable_metrics()->add_metrics();
+  *delta      = *shared;
+  delta->set_metric_id("delta");
+  delta->mutable_config()->set_metric_name("delta");
+  delta->mutable_config()->set_metric_type(astl::protobuf::ASTL_METRIC_DELTA);
+  delta->mutable_config()->set_metric_groups(0, "unused");
+  proto.add_metric_groups()->set_group_name("unused");
+  AddCounterToMetricManagerProto(proto)->add_target_ids("tlm-1");
+  AddCounterToMetricManagerProto(proto, "unused_counter");
+
+  const auto route = [&](OperationId operation_id, const char* target, const char* name) {
+    auto* entry = proto.add_operation_to_metric_map();
+    entry->set_operation_id(operation_id);
+    entry->set_target_id(target);
+    entry->set_metric_id(name);
+    auto* clock = proto.add_clock_correlations();
+    clock->set_operation_id(operation_id);
+    auto* ticks = clock->mutable_correlation()->mutable_ticks();
+    ticks->set_num(1000);
+    ticks->set_den(1);
+  };
+  route(1, "tlm-0", "test_metric");
+  route(2, "tlm-0", "delta");
+  route(3, "tlm-1", "counter");
+  route(4, "tlm-1", "test_metric");
+  route(5, "tlm-2", "delta");
+
+  std::stringstream definitions;
+  REQUIRE(proto.SerializeToOstream(&definitions));
+  TrackingProcessedSampleSink original_sink;
+  auto manager = Deserialize<std::unique_ptr<astl::MetricManager>>(definitions, topology.GetTargets());
+  REQUIRE(manager);
+  REQUIRE((*manager)->RegisterProcessedSampleSink(&original_sink) == ASTL_STATUS_SUCCESS);
+  const auto batch = [&](size_t target, OperationId operation_id, uint64_t value, int64_t tick) {
+    const auto key = astl::GetStableTargetKey(*topology.GetTargets().at(target));
+    REQUIRE(astl::ProtobufSerDes::SerializeCurrentBatch(key, {MakeSample(operation_id, AstlValue{value}, tick)},
+                                                        cache) == ASTL_STATUS_SUCCESS);
+  };
+  // The delta has a raw input but no output. The second target only produced counter samples.
+  batch(0, 2, 7, 1);
+  batch(0, 1, 11, 2);
+  batch(0, 1, 0, 3);
+  batch(1, 3, 21, 4);
+  batch(2, 5, 9, 5);
+  std::ofstream(cache / "string_pool.json") << R"({"strings":["stale"]})";
+
+  REQUIRE(astl::ProtobufSerDes::SaveSession(topology, **manager, cache, archive) == ASTL_STATUS_SUCCESS);
+  CHECK(original_sink.samples.empty());
+  CHECK((*manager)->GetClockCorrelations().size() == 5);
+  REQUIRE(astl::mz::UnzipDirectory(archive, output) == ASTL_STATUS_SUCCESS);
+  CHECK_FALSE(fs::exists(output / "scmi__tlm-2.astl"));
+  CHECK_FALSE(fs::exists(output / "string_pool.json"));
+
+  std::ifstream topology_file(output / astl::kTopologyManagerFileName, std::ios::binary);
+  auto          loaded = Deserialize<std::unique_ptr<astl::ITopologyManager>>(topology_file);
+  REQUIRE(loaded);
+  const auto& retained = (*loaded)->GetTargets();
+  REQUIRE(retained.size() == 2);
+  REQUIRE(retained[0]->Name() == "tlm-0");
+  REQUIRE(retained[1]->Name() == "tlm-1");
+
+  std::ifstream               metric_file(output / astl::kMetricManagerFileName, std::ios::binary);
+  TrackingProcessedSampleSink sink;
+  auto                        replay = Deserialize<std::unique_ptr<astl::MetricManager>>(metric_file, retained);
+  REQUIRE(replay);
+  REQUIRE((*replay)->RegisterProcessedSampleSink(&sink) == ASTL_STATUS_SUCCESS);
+  CHECK((*replay)->GetClockCorrelations().size() == 2);
+  CHECK((*replay)->GetMetricGroups().size() == 1);
+  CHECK((*replay)->GetNumAvailableMetrics(retained[0].get()) == 1);
+  CHECK((*replay)->GetNumAvailableCounters(retained[0].get()) == 0);
+  CHECK((*replay)->GetNumAvailableMetrics(retained[1].get()) == 0);
+  CHECK((*replay)->GetNumAvailableCounters(retained[1].get()) == 1);
+  for (const auto& target : retained) {
+    std::ifstream data(output / (astl::GetStableTargetKey(*target) + astl::kAstlFileExtension), std::ios::binary);
+    auto          raw = Deserialize<std::vector<RawSampledData>>(data);
+    REQUIRE(raw);
+    astl::RawSamplesMap samples;
+    samples.emplace(target.get(), std::move(*raw));
+    REQUIRE((*replay)->ProcessRawSamples(samples) == ASTL_STATUS_SUCCESS);
+  }
+  REQUIRE(sink.samples.size() == 3);
+  CHECK(sink.producers[0]->Id() == "test_metric");
+  CHECK(sink.producers[1] == sink.producers[0]);
+  CHECK(sink.producers[2]->Id() == "counter");
+  CHECK(sink.samples[0].get<uint64_t>() == 11);
+  CHECK(sink.samples[1].get<uint64_t>() == 0);
+  CHECK(sink.samples[2].get<uint64_t>() == 21);
+  CHECK(sink.samples[0].timestamp.time_since_epoch().count() == 2000);
+  CHECK(sink.samples[1].timestamp.time_since_epoch().count() == 3000);
+  CHECK(sink.samples[2].timestamp.time_since_epoch().count() == 4000);
+
+  // A cache read failure must not be mistaken for a target with no samples.
+  const auto data_path = cache / "scmi__tlm-0.astl";
+  fs::rename(data_path, dir / "original");
+  fs::create_directory(data_path);
+  CHECK(astl::ProtobufSerDes::SaveSession(topology, **manager, cache, archive) == ASTL_STATUS_FILE_ERROR);
+  CHECK_FALSE(fs::exists(cache / "session"));
+  fs::remove(data_path);
+  fs::rename(dir / "original", data_path);
+
+  // Saving must leave the original delta input available for the next sample.
+  batch(0, 2, 12, 6);
+  REQUIRE(astl::ProtobufSerDes::SaveSession(topology, **manager, cache, archive) == ASTL_STATUS_SUCCESS);
+  REQUIRE(astl::mz::UnzipDirectory(archive, dir / "updated") == ASTL_STATUS_SUCCESS);
+  std::ifstream                 updated(dir / "updated" / astl::kMetricManagerFileName, std::ios::binary);
+  astl::protobuf::MetricManager updated_proto;
+  REQUIRE(updated_proto.ParseFromIstream(&updated));
+  CHECK(updated_proto.metrics().metrics_size() == 2);
+  CHECK(updated_proto.metric_groups_size() == 2);
+  CHECK(updated_proto.operation_to_metric_map_size() == 3);
+  CHECK(updated_proto.clock_correlations_size() == 3);
+}
+
+// NOLINTEND(readability-magic-numbers,readability-function-cognitive-complexity)
+
 TEST_CASE("Serialize(IMetricManager) round-trips counters through MetricManager", "[MetricManager][protobuf]") {
   std::vector<std::unique_ptr<astl::ITarget>> targets;
   targets.push_back(
@@ -1215,6 +1350,15 @@ TEST_CASE("Deserialize<MetricManager> restores explicit lifecycle event associat
   REQUIRE(event_config != nullptr);
   REQUIRE(event_config->IsLifecycleEvent());
   REQUIRE(event_config->GetEventValueInfo().at(astl::AstlValue{uint64_t{0}}).name == astl::kLifecyclePauseEventName);
+
+  // Lifecycle events are valid outputs even with no ordinary operation routes.
+  TrackingProcessedSampleSink sink;
+  REQUIRE((*manager)->RegisterProcessedSampleSink(&sink) == ASTL_STATUS_SUCCESS);
+  astl::RawSamplesMap samples;
+  samples[targets[0].get()].push_back(RawSampledData::PauseMarker(astl::ProcessedSampleTimestamp{}));
+  REQUIRE((*manager)->ProcessRawSamples(samples) == ASTL_STATUS_SUCCESS);
+  REQUIRE(sink.samples.size() == 1);
+  CHECK(sink.samples.front().get<uint64_t>() == 0);
 }
 
 TEST_CASE("Deserialize<MetricManager> rejects event configs without explicit event payload",
